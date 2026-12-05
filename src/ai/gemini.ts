@@ -3,8 +3,22 @@
 
 const BASE = 'https://generativelanguage.googleapis.com/v1beta';
 
+/** Fast Gemini models tried in order if a model hits its free-tier 429 RPM/RPD cap. */
+const FALLBACK_MODELS = [
+  'gemini-2.5-flash-lite',
+  'gemini-2.5-flash',
+  'gemini-3.5-flash-lite',
+  'gemini-3.8-flash',
+  'gemini-flash-lite-latest',
+  'gemini-flash-latest',
+];
+
+/** Remembers temporarily rate-limited models for 65s so requests skip straight to a healthy model. */
+const rateLimitedUntil = new Map<string, number>();
+
 export type Part = {
   text?: string;
+  inlineData?: { mimeType: string; data: string };
   thought?: boolean;
   thoughtSignature?: string;
   functionCall?: { name: string; args?: Record<string, unknown>; id?: string };
@@ -25,15 +39,23 @@ export type FunctionDeclaration = {
 
 export class GeminiError extends Error {
   status?: number;
-  constructor(message: string, status?: number) {
+  rawMessage?: string;
+  constructor(message: string, status?: number, rawMessage?: string) {
     super(message);
     this.name = 'GeminiError';
     this.status = status;
+    this.rawMessage = rawMessage;
   }
 }
 
 type GenerateResponse = {
-  candidates?: { content?: Content; finishReason?: string }[];
+  candidates?: {
+    content?: Content;
+    finishReason?: string;
+    groundingMetadata?: {
+      groundingChunks?: { web?: { uri?: string; title?: string } }[];
+    };
+  }[];
   promptFeedback?: { blockReason?: string };
   error?: { code?: number; message?: string; status?: string };
 };
@@ -60,8 +82,74 @@ async function request<T>(url: string, apiKey: string, init: RequestInit, signal
     throw new GeminiError('No internet connection, or Gemini could not be reached.');
   }
   const json = (await res.json().catch(() => ({}))) as T & { error?: { message?: string } };
-  if (!res.ok) throw new GeminiError(friendlyError(res.status, json.error?.message ?? ''), res.status);
+  if (!res.ok) {
+    const rawMsg = json.error?.message ?? '';
+    console.warn(`[GeminiHTTP] status=${res.status} url=${url.split('/models/')[1] ?? url} msg=${rawMsg}`);
+    throw new GeminiError(friendlyError(res.status, rawMsg), res.status, rawMsg);
+  }
   return json;
+}
+
+function modelCandidates(primary: string): string[] {
+  const ordered = [primary, ...FALLBACK_MODELS.filter((m) => m !== primary)];
+  const now = Date.now();
+  const ready = ordered.filter((m) => (rateLimitedUntil.get(m) ?? 0) <= now);
+  return ready.length > 0 ? ready : ordered;
+}
+
+async function generateWithFallback(opts: {
+  apiKey: string;
+  model: string;
+  body: Record<string, unknown>;
+  signal?: AbortSignal;
+}): Promise<GenerateResponse> {
+  const candidates = modelCandidates(opts.model);
+  let lastError: unknown;
+
+  for (let i = 0; i < candidates.length; i++) {
+    const modelId = candidates[i];
+    const url = `${BASE}/models/${encodeURIComponent(modelId)}:generateContent`;
+    const supportsThinking = /^gemini-(?:2\.5|3)|latest/i.test(modelId);
+    const body = supportsThinking
+      ? { ...opts.body, generationConfig: { thinkingConfig: { thinkingBudget: 0 } } }
+      : opts.body;
+
+    try {
+      return await request<GenerateResponse>(
+        url,
+        opts.apiKey,
+        { method: 'POST', body: JSON.stringify(body) },
+        opts.signal,
+      );
+    } catch (e) {
+      lastError = e;
+      const rawErr = e instanceof GeminiError ? (e.rawMessage ?? '') : '';
+      const cooldownMs = /day|daily|limit:\s*0/i.test(rawErr) ? 600_000 : 65_000;
+      if (e instanceof GeminiError && e.status === 400 && supportsThinking) {
+        try {
+          return await request<GenerateResponse>(
+            url,
+            opts.apiKey,
+            { method: 'POST', body: JSON.stringify(opts.body) },
+            opts.signal,
+          );
+        } catch (retryErr) {
+          lastError = retryErr;
+          if (retryErr instanceof GeminiError && retryErr.status === 429) {
+            rateLimitedUntil.set(modelId, Date.now() + cooldownMs);
+            continue;
+          }
+          throw retryErr;
+        }
+      }
+      if (e instanceof GeminiError && (e.status === 429 || e.status === 404 || e.status === 503)) {
+        if (e.status === 429) rateLimitedUntil.set(modelId, Date.now() + cooldownMs);
+        continue;
+      }
+      throw e;
+    }
+  }
+  throw lastError instanceof Error ? lastError : new GeminiError('Gemini request failed.');
 }
 
 export async function generateContent(opts: {
@@ -72,17 +160,18 @@ export async function generateContent(opts: {
   tools?: FunctionDeclaration[];
   signal?: AbortSignal;
 }): Promise<Content> {
-  const body = {
+  const baseBody = {
     systemInstruction: { parts: [{ text: opts.system }] },
     contents: opts.contents,
     ...(opts.tools?.length ? { tools: [{ functionDeclarations: opts.tools }] } : {}),
   };
-  const data = await request<GenerateResponse>(
-    `${BASE}/models/${encodeURIComponent(opts.model)}:generateContent`,
-    opts.apiKey,
-    { method: 'POST', body: JSON.stringify(body) },
-    opts.signal,
-  );
+
+  const data = await generateWithFallback({
+    apiKey: opts.apiKey,
+    model: opts.model,
+    body: baseBody,
+    signal: opts.signal,
+  });
   if (data.promptFeedback?.blockReason) {
     throw new GeminiError(`Gemini blocked this request (${data.promptFeedback.blockReason}).`);
   }
@@ -115,4 +204,57 @@ export function textOf(content: Content) {
     .map((p) => p.text)
     .join('')
     .trim();
+}
+
+/** Transcribes a recorded WAV clip (English / Hindi / Hinglish) using Gemini multimodal audio. */
+export async function transcribeAudio(
+  apiKey: string,
+  model: string,
+  base64Wav: string,
+  signal?: AbortSignal,
+): Promise<string> {
+  const reply = await generateContent({
+    apiKey,
+    model,
+    system: 'Transcribe the user speech accurately (supports English, Hindi, and Hinglish). Output only the spoken words, nothing else.',
+    contents: [
+      {
+        role: 'user',
+        parts: [
+          { inlineData: { mimeType: 'audio/wav', data: base64Wav } },
+          { text: 'Transcribe what the user said.' },
+        ],
+      },
+    ],
+    signal,
+  });
+  return textOf(reply);
+}
+
+/** Live Google Search grounding via Gemini REST API (no extra search API key required). */
+export async function googleSearchWeb(
+  apiKey: string,
+  model: string,
+  query: string,
+  signal?: AbortSignal,
+): Promise<{ answer: string; sources: { title: string; url: string }[] }> {
+  const data = await generateWithFallback({
+    apiKey,
+    model,
+    body: {
+      systemInstruction: {
+        parts: [{ text: 'Search the web and return a concise, accurate factual answer in 2-3 sentences.' }],
+      },
+      contents: [{ role: 'user', parts: [{ text: query }] }],
+      tools: [{ google_search: {} }],
+    },
+    signal,
+  });
+  const candidate = data.candidates?.[0];
+  const answer = candidate?.content ? textOf(candidate.content) : '';
+  const sources = (candidate?.groundingMetadata?.groundingChunks ?? [])
+    .map((c) => ({ title: c.web?.title ?? '', url: c.web?.uri ?? '' }))
+    .filter((s) => s.url)
+    .slice(0, 4);
+  return { answer: answer || 'No search results found.', sources };
 }

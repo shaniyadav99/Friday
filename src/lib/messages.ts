@@ -162,6 +162,14 @@ export async function getStyleExamples(db: SQLiteDatabase, conversation: string,
   return [...same, ...others];
 }
 
+/** Recent replies the user manually edited, so FRIDAY learns preferred phrasing. */
+export async function getRecentEditedReplies(db: SQLiteDatabase, limit = 6) {
+  return db.getAllAsync<SentReply>(
+    'SELECT incoming_text, reply_text, conversation FROM sent_replies WHERE was_edited = 1 ORDER BY created_at DESC LIMIT ?',
+    limit,
+  );
+}
+
 /** Send through the notification's quick-reply action. */
 export async function sendQuickReply(notifKey: string, text: string) {
   if (!FridayNotifications) throw new Error('Needs the FRIDAY development build (not Expo Go).');

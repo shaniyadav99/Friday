@@ -1,10 +1,11 @@
-// Local storage for FRIDAY: chat history, long-term memories and simple settings.
+// Local storage for FRIDAY: chat history, long-term memories, people notebook,
+// call events, phone notifications, reminders, and simple settings.
 // Everything stays on the phone (SQLite).
 
 import type { SQLiteDatabase } from 'expo-sqlite';
 
 export const DB_NAME = 'friday.db';
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 4;
 
 export async function migrate(db: SQLiteDatabase) {
   const row = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
@@ -34,19 +35,18 @@ export async function migrate(db: SQLiteDatabase) {
   }
 
   if (current < 2) {
-    // Phase 2: messages captured from notifications + replies you sent (style learning).
     await db.execAsync(`
       CREATE TABLE IF NOT EXISTS incoming_messages (
-        id TEXT PRIMARY KEY NOT NULL,   -- native de-dup id
-        notif_key TEXT NOT NULL,        -- Android notification key (for quick reply)
-        app TEXT NOT NULL,              -- package, e.g. com.whatsapp
+        id TEXT PRIMARY KEY NOT NULL,
+        notif_key TEXT NOT NULL,
+        app TEXT NOT NULL,
         conversation TEXT NOT NULL,
         sender TEXT NOT NULL,
         text TEXT NOT NULL,
         is_group INTEGER NOT NULL DEFAULT 0,
         can_reply INTEGER NOT NULL DEFAULT 0,
         timestamp INTEGER NOT NULL,
-        status TEXT NOT NULL DEFAULT 'new' -- 'new' | 'replied' | 'ignored'
+        status TEXT NOT NULL DEFAULT 'new'
       );
       CREATE INDEX IF NOT EXISTS idx_incoming_conv ON incoming_messages (app, conversation, timestamp);
       CREATE TABLE IF NOT EXISTS sent_replies (
@@ -60,6 +60,57 @@ export async function migrate(db: SQLiteDatabase) {
       );
       CREATE INDEX IF NOT EXISTS idx_replies_conv ON sent_replies (conversation, created_at);
     `);
+  }
+
+  if (current < 3) {
+    // Phase 3 / Intern brain: people notebook, calls, broader phone notifications, reminders.
+    await db.execAsync(`
+      CREATE TABLE IF NOT EXISTS people (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        phone TEXT NOT NULL DEFAULT '',
+        relationship TEXT NOT NULL DEFAULT '',
+        priority TEXT NOT NULL DEFAULT 'normal', -- 'vip' | 'normal' | 'low'
+        reply_tone TEXT NOT NULL DEFAULT '',
+        notes TEXT NOT NULL DEFAULT '',
+        updated_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS call_events (
+        id TEXT PRIMARY KEY NOT NULL,
+        number TEXT NOT NULL DEFAULT '',
+        name TEXT NOT NULL DEFAULT '',
+        call_type TEXT NOT NULL, -- 'incoming' | 'missed' | 'answered' | 'outgoing' | 'rejected' | 'blocked' | 'other'
+        timestamp INTEGER NOT NULL,
+        duration_sec INTEGER NOT NULL DEFAULT 0,
+        seen INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE INDEX IF NOT EXISTS idx_calls_ts ON call_events (timestamp DESC);
+      CREATE TABLE IF NOT EXISTS phone_events (
+        id TEXT PRIMARY KEY NOT NULL,
+        app TEXT NOT NULL,
+        title TEXT NOT NULL DEFAULT '',
+        text TEXT NOT NULL DEFAULT '',
+        category TEXT NOT NULL DEFAULT '',
+        timestamp INTEGER NOT NULL,
+        seen INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE INDEX IF NOT EXISTS idx_phone_events_ts ON phone_events (timestamp DESC);
+      CREATE TABLE IF NOT EXISTS reminders (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        title TEXT NOT NULL,
+        due_at INTEGER NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending', -- 'pending' | 'done' | 'cancelled'
+        created_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_reminders_due ON reminders (status, due_at ASC);
+    `);
+  }
+
+  if (current < 4) {
+    // Clean up any prior wake-loop repetitions from messages history.
+    await db.runAsync(
+      "DELETE FROM messages WHERE display_text = 'Boss, what do you want me to do?' OR display_text = '🎙 Voice command'",
+    );
   }
 
   await db.execAsync(`PRAGMA user_version = ${SCHEMA_VERSION}`);
@@ -109,9 +160,15 @@ export async function clearMessages(db: SQLiteDatabase) {
 export type Memory = { id: number; fact: string; created_at: number };
 
 export async function addMemory(db: SQLiteDatabase, fact: string) {
+  const clean = fact.trim();
+  const existing = await db.getFirstAsync<{ id: number }>(
+    'SELECT id FROM memories WHERE lower(fact) = lower(?)',
+    clean,
+  );
+  if (existing) return existing.id;
   const r = await db.runAsync(
     'INSERT INTO memories (fact, created_at) VALUES (?, ?)',
-    fact.trim(),
+    clean,
     Date.now(),
   );
   return r.lastInsertRowId;
@@ -123,6 +180,129 @@ export async function getMemories(db: SQLiteDatabase) {
 
 export async function deleteMemory(db: SQLiteDatabase, id: number) {
   await db.runAsync('DELETE FROM memories WHERE id = ?', id);
+}
+
+/* ----------------------------- people notebook ----------------------------- */
+
+export type PersonProfile = {
+  id: number;
+  name: string;
+  phone: string;
+  relationship: string;
+  priority: 'vip' | 'normal' | 'low';
+  reply_tone: string;
+  notes: string;
+  updated_at: number;
+};
+
+export async function upsertPerson(
+  db: SQLiteDatabase,
+  p: {
+    name: string;
+    phone?: string;
+    relationship?: string;
+    priority?: 'vip' | 'normal' | 'low';
+    replyTone?: string;
+    notes?: string;
+  },
+) {
+  const cleanName = p.name.trim();
+  const existing = await db.getFirstAsync<PersonProfile>(
+    'SELECT * FROM people WHERE lower(name) = lower(?)',
+    cleanName,
+  );
+  const now = Date.now();
+  if (existing) {
+    await db.runAsync(
+      `UPDATE people SET phone = ?, relationship = ?, priority = ?, reply_tone = ?, notes = ?, updated_at = ? WHERE id = ?`,
+      p.phone?.trim() || existing.phone,
+      p.relationship?.trim() || existing.relationship,
+      p.priority || existing.priority,
+      p.replyTone?.trim() || existing.reply_tone,
+      p.notes?.trim() || existing.notes,
+      now,
+      existing.id,
+    );
+    return existing.id;
+  }
+  const r = await db.runAsync(
+    `INSERT INTO people (name, phone, relationship, priority, reply_tone, notes, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    cleanName,
+    p.phone?.trim() ?? '',
+    p.relationship?.trim() ?? '',
+    p.priority ?? 'normal',
+    p.replyTone?.trim() ?? '',
+    p.notes?.trim() ?? '',
+    now,
+  );
+  return r.lastInsertRowId;
+}
+
+export async function getPeople(db: SQLiteDatabase) {
+  return db.getAllAsync<PersonProfile>('SELECT * FROM people ORDER BY priority DESC, name ASC');
+}
+
+export async function findPerson(db: SQLiteDatabase, query: string) {
+  const q = query.trim();
+  if (!q) return null;
+  const rows = await getPeople(db);
+  const lower = q.toLowerCase();
+  const exact = rows.find(
+    (p) =>
+      p.name.toLowerCase() === lower ||
+      p.relationship.toLowerCase() === lower ||
+      p.name.toLowerCase().includes(lower) ||
+      lower.includes(p.name.toLowerCase()),
+  );
+  if (exact) return exact;
+  const tokens = lower.split(/\s+/).filter((t) => t.length >= 2);
+  if (!tokens.length) return null;
+  return (
+    rows.find((p) => {
+      const target = `${p.name} ${p.relationship}`.toLowerCase();
+      return tokens.some((tok) => target.includes(tok));
+    }) ?? null
+  );
+}
+
+export async function deletePerson(db: SQLiteDatabase, id: number) {
+  await db.runAsync('DELETE FROM people WHERE id = ?', id);
+}
+
+/* ----------------------------- reminders ----------------------------- */
+
+export type Reminder = {
+  id: number;
+  title: string;
+  due_at: number;
+  status: 'pending' | 'done' | 'cancelled';
+  created_at: number;
+};
+
+export async function createReminder(db: SQLiteDatabase, title: string, dueAt: number) {
+  const r = await db.runAsync(
+    'INSERT INTO reminders (title, due_at, status, created_at) VALUES (?, ?, ?, ?)',
+    title.trim(),
+    Math.round(dueAt),
+    'pending',
+    Date.now(),
+  );
+  return r.lastInsertRowId;
+}
+
+export async function getPendingReminders(db: SQLiteDatabase) {
+  return db.getAllAsync<Reminder>(
+    "SELECT * FROM reminders WHERE status = 'pending' ORDER BY due_at ASC",
+  );
+}
+
+export async function updateReminderStatus(
+  db: SQLiteDatabase,
+  id: number,
+  status: 'done' | 'cancelled',
+) {
+  await db.runAsync('UPDATE reminders SET status = ? WHERE id = ?', status, id);
 }
 
 /* ----------------------------- settings ----------------------------- */

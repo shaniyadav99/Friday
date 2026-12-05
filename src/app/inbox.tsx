@@ -15,7 +15,7 @@ import {
   setConversationStatus,
   type Conversation,
 } from '../lib/messages';
-import { getApiKey } from '../lib/settings';
+import { getAiCredentials } from '../lib/settings';
 import { useApp } from '../lib/AppContext';
 import { useIncomingMessages } from '../lib/useIncomingMessages';
 import { useTheme, type Theme } from '../lib/theme';
@@ -97,12 +97,12 @@ function ConversationCard({ conversation: c, onDone }: { conversation: Conversat
 
   const suggest = async () => {
     if (!settings) return;
-    const apiKey = await getApiKey();
-    if (!apiKey) return router.push('/settings');
+    const creds = await getAiCredentials();
+    if (!creds.hasAnyKey) return router.push('/settings');
     setBusy('draft');
     setError('');
     try {
-      const d = await draftReply({ db, apiKey, settings, conversation: c, hint: hint.trim() || undefined });
+      const d = await draftReply({ db, creds, settings, conversation: c, hint: hint.trim() || undefined });
       setSummary(d.summary);
       setDraft(d.reply);
       setOriginal(d.reply);

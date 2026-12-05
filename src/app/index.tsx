@@ -1,12 +1,13 @@
-// Chat with FRIDAY.
+// FRIDAY's pure Siri-style voice & animation HUD (no chat history scrollback).
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  FlatList,
+  AppState,
   KeyboardAvoidingView,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -15,155 +16,465 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useSQLiteContext } from 'expo-sqlite';
 import { router, useFocusEffect } from 'expo-router';
-import { askFriday } from '../ai/assistant';
-import { clearMessages, getRecentMessages } from '../lib/db';
-import { getApiKey } from '../lib/settings';
-import { speak, stopSpeaking } from '../lib/speech';
+import FridayNotifications, { type PermissionStatuses } from '../../modules/friday-notifications';
+import { askFriday, askFridayFromAudio } from '../ai/assistant';
+import { runProactiveBriefing } from '../ai/briefing';
+import type { PendingReplyAction } from '../ai/tools';
+import { OnboardingFlow } from '../components/OnboardingFlow';
+import { SiriOrb } from '../components/SiriOrb';
 import { useApp } from '../lib/AppContext';
+import { getRecentMessages } from '../lib/db';
+import { nativeAvailable, saveSentReply, sendQuickReply, setConversationStatus } from '../lib/messages';
+import {
+  getPermissionStatuses,
+  getPhoneSnapshot,
+  requestPhonePermissions,
+  syncAllPhoneActivity,
+} from '../lib/phone';
+import { getAiCredentials } from '../lib/settings';
+import { speak, stopSpeaking } from '../lib/speech';
 import { useTheme, type Theme } from '../lib/theme';
 
-type ChatItem = { id: string; role: 'user' | 'model' | 'error'; text: string };
+type ReplyCard = PendingReplyAction & { id: string; draft: string; sending?: boolean; sent?: boolean; error?: string };
 
-export default function ChatScreen() {
+const QUICK_COMMANDS = [
+  'Brief me',
+  'Call Mummy',
+  'Check WhatsApp messages',
+  'Search cricket news',
+];
+
+export default function AssistantHudScreen() {
   const db = useSQLiteContext();
   const t = useTheme();
   const s = styles(t);
-  const { settings, hasApiKey, reload } = useApp();
+  const {
+    settings,
+    hasApiKey,
+    chatVersion,
+    assistantPhase,
+    setAssistantPhase,
+    islandPendingReplies,
+    clearIslandPendingReplies,
+    reload,
+  } = useApp();
 
-  const [items, setItems] = useState<ChatItem[]>([]);
+  const [latestReply, setLatestReply] = useState<string>('');
+  const [replyError, setReplyError] = useState<string>('');
+  const [replyCards, setReplyCards] = useState<ReplyCard[]>([]);
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
-  const abortRef = useRef<AbortController | null>(null);
-  const listRef = useRef<FlatList<ChatItem>>(null);
+  const [perms, setPerms] = useState<PermissionStatuses>(() => getPermissionStatuses());
+  const [counts, setCounts] = useState({ msgs: 0, missed: 0, reminders: 0 });
 
-  const loadChat = useCallback(async () => {
-    const rows = await getRecentMessages(db, 200);
-    setItems(
-      rows
-        .filter((r) => r.display_text)
-        .map((r) => ({ id: String(r.id), role: r.role, text: r.display_text! })),
-    );
+  const abortRef = useRef<AbortController | null>(null);
+  const autoBriefedRef = useRef(false);
+  const orbListeningRef = useRef(false);
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+
+  const loadLatestOnly = useCallback(async () => {
+    const rows = await getRecentMessages(db, 10);
+    const lastModel = [...rows].reverse().find((r) => r.role === 'model' && r.display_text);
+    if (lastModel?.display_text) {
+      setLatestReply(lastModel.display_text);
+    }
   }, [db]);
 
-  useEffect(() => {
-    loadChat();
-  }, [loadChat]);
+  const refreshPhoneState = useCallback(async () => {
+    setPerms(getPermissionStatuses());
+    await syncAllPhoneActivity(db, settings?.profile.userName);
+    const snap = await getPhoneSnapshot(db);
+    setCounts({
+      msgs: snap.openConversations.reduce((acc, c) => acc + c.messages.length, 0),
+      missed: snap.unseenMissedCalls.length,
+      reminders: snap.pendingReminders.length,
+    });
+    return snap;
+  }, [db, settings?.profile.userName]);
 
-  // Settings/profile may have changed on another tab.
+  const triggerBriefing = useCallback(
+    async (force = false) => {
+      if (!settings || busy) return;
+      setBusy(true);
+      setReplyError('');
+      setAssistantPhase('thinking');
+      try {
+        const creds = await getAiCredentials();
+        const text = await runProactiveBriefing({ db, creds, settings, force });
+        if (text) {
+          setLatestReply(text);
+          if (settings.speakReplies) {
+            setAssistantPhase('speaking');
+            await speak(text);
+          }
+        }
+        await refreshPhoneState();
+      } finally {
+        setBusy(false);
+        setTimeout(() => setAssistantPhase('idle'), 1200);
+      }
+    },
+    [busy, db, refreshPhoneState, setAssistantPhase, settings],
+  );
+
+  useEffect(() => {
+    loadLatestOnly();
+  }, [loadLatestOnly, chatVersion]);
+
+  useEffect(() => {
+    if (islandPendingReplies.length > 0) {
+      setReplyCards((prev) => [
+        ...prev,
+        ...islandPendingReplies.map((r, i) => ({ ...r, id: `irc${Date.now()}-${i}`, draft: r.replyText })),
+      ]);
+      clearIslandPendingReplies();
+    }
+  }, [clearIslandPendingReplies, islandPendingReplies]);
+
+  useEffect(() => {
+    if (!settings || !settings.onboardingDone || autoBriefedRef.current) return;
+    autoBriefedRef.current = true;
+    (async () => {
+      const snap = await refreshPhoneState();
+      if (snap.unseenMissedCalls.length > 0 || snap.openConversations.length > 0) {
+        const creds = await getAiCredentials();
+        const text = await runProactiveBriefing({ db, creds, settings, force: false });
+        if (text) {
+          setLatestReply(text);
+          if (settings.speakReplies) await speak(text);
+          await refreshPhoneState();
+        }
+      }
+    })();
+  }, [db, refreshPhoneState, settings]);
+
+  useEffect(() => {
+    const mSub = FridayNotifications?.addListener('onMessages', () => refreshPhoneState());
+    const cSub = FridayNotifications?.addListener('onCalls', () => refreshPhoneState());
+    const eSub = FridayNotifications?.addListener('onPhoneEvents', () => refreshPhoneState());
+    const sSub = FridayNotifications?.addListener('onSpeechAudio', async ({ base64Wav }) => {
+      if (AppState.currentState !== 'active' || !orbListeningRef.current) return;
+      orbListeningRef.current = false;
+      const currentSettings = settingsRef.current;
+      if (!currentSettings) {
+        setAssistantPhase('idle');
+        return;
+      }
+      const creds = await getAiCredentials();
+      if (!creds.hasAnyKey) {
+        setAssistantPhase('idle');
+        router.push('/settings');
+        return;
+      }
+
+      setBusy(true);
+      setReplyError('');
+      setAssistantPhase('thinking');
+      const controller = new AbortController();
+      abortRef.current = controller;
+      try {
+        const res = await askFridayFromAudio({
+          db,
+          creds,
+          settings: currentSettings,
+          base64Wav,
+          isWake: false,
+          signal: controller.signal,
+        });
+        if (!res.ignored && res.text) {
+          setLatestReply(res.text);
+        }
+        await refreshPhoneState();
+        if (res.pendingReplies.length > 0) {
+          setReplyCards((prev) => [
+            ...prev,
+            ...res.pendingReplies.map((r, i) => ({ ...r, id: `rc${Date.now()}-${i}`, draft: r.replyText })),
+          ]);
+        }
+        if (currentSettings.speakReplies && res.text && !res.ignored) {
+          setAssistantPhase('speaking');
+          await speak(res.text);
+        }
+      } catch (e) {
+        setReplyError((e as Error).message);
+      } finally {
+        setBusy(false);
+        abortRef.current = null;
+        setTimeout(() => setAssistantPhase('idle'), 1200);
+      }
+    });
+    const errSub = FridayNotifications?.addListener('onSpeechError', ({ message }) => {
+      orbListeningRef.current = false;
+      setAssistantPhase('idle');
+      setReplyError(message);
+    });
+    return () => {
+      mSub?.remove();
+      cSub?.remove();
+      eSub?.remove();
+      sSub?.remove();
+      errSub?.remove();
+    };
+  }, [db, refreshPhoneState, setAssistantPhase]);
+
   useFocusEffect(
     useCallback(() => {
       reload();
-    }, [reload]),
+      refreshPhoneState();
+    }, [refreshPhoneState, reload]),
   );
 
-  const send = async () => {
-    const text = input.trim();
+  const send = async (overrideText?: string) => {
+    const text = (overrideText ?? input).trim();
     if (!text || busy || !settings) return;
-    const apiKey = await getApiKey();
-    if (!apiKey) {
+    const creds = await getAiCredentials();
+    if (!creds.hasAnyKey) {
       router.push('/settings');
       return;
     }
 
+    stopSpeaking();
     setInput('');
-    setItems((prev) => [...prev, { id: `u${Date.now()}`, role: 'user', text }]);
+    setReplyError('');
     setBusy(true);
+    setAssistantPhase('thinking');
     const controller = new AbortController();
     abortRef.current = controller;
 
     try {
-      const { text: answer } = await askFriday({ db, apiKey, settings, userText: text, signal: controller.signal });
-      await loadChat();
-      if (settings.speakReplies) speak(answer);
+      const res = await askFriday({ db, creds, settings, userText: text, signal: controller.signal });
+      setLatestReply(res.text);
+      await refreshPhoneState();
+      if (res.pendingReplies.length > 0) {
+        setReplyCards((prev) => [
+          ...prev,
+          ...res.pendingReplies.map((r, i) => ({ ...r, id: `rc${Date.now()}-${i}`, draft: r.replyText })),
+        ]);
+      }
+      if (settings.speakReplies) {
+        setAssistantPhase('speaking');
+        await speak(res.text);
+      }
     } catch (e) {
-      await loadChat();
-      setItems((prev) => [...prev, { id: `e${Date.now()}`, role: 'error', text: (e as Error).message }]);
+      setReplyError((e as Error).message);
     } finally {
       setBusy(false);
       abortRef.current = null;
+      setTimeout(() => setAssistantPhase('idle'), 1200);
+    }
+  };
+
+  const handleOrbPress = async () => {
+    if (!FridayNotifications) return;
+    FridayNotifications.muteWakeMinutes(0); // Unmute immediately if previously muted.
+    if (assistantPhase === 'listening') {
+      orbListeningRef.current = true;
+      FridayNotifications.stopListening();
+      setAssistantPhase('thinking');
+      return;
+    }
+    if (assistantPhase === 'speaking') {
+      stopSpeaking();
+      setAssistantPhase('idle');
+      return;
+    }
+    if (busy) return;
+
+    stopSpeaking();
+    setReplyError('');
+    let status = getPermissionStatuses();
+    if (!status.recordAudio) {
+      status = await requestPhonePermissions();
+      setPerms(status);
+    }
+    if (!status.recordAudio) {
+      setReplyError('Microphone permission is needed.');
+      return;
+    }
+    const ok = FridayNotifications.startListening();
+    orbListeningRef.current = ok;
+    setAssistantPhase(ok ? 'listening' : 'idle');
+  };
+
+  const sendReplyCard = async (card: ReplyCard) => {
+    const clean = card.draft.trim();
+    if (!clean) return;
+    setReplyCards((prev) => prev.map((c) => (c.id === card.id ? { ...c, sending: true, error: undefined } : c)));
+    try {
+      await sendQuickReply(card.notifKey, clean);
+      await saveSentReply(db, {
+        app: card.app,
+        conversation: card.conversation,
+        incomingText: card.incomingPreview,
+        replyText: clean,
+        wasEdited: clean !== card.replyText,
+      });
+      await setConversationStatus(db, card.app, card.conversation, 'replied');
+      setReplyCards((prev) => prev.map((c) => (c.id === card.id ? { ...c, sending: false, sent: true } : c)));
+      await refreshPhoneState();
+    } catch (e) {
+      setReplyCards((prev) =>
+        prev.map((c) => (c.id === card.id ? { ...c, sending: false, error: (e as Error).message } : c)),
+      );
     }
   };
 
   const cancel = () => {
     abortRef.current?.abort();
     stopSpeaking();
+    setAssistantPhase('idle');
   };
 
-  const clear = async () => {
-    await clearMessages(db);
-    setItems([]);
+  const missingRuntime =
+    nativeAvailable && (!perms.notificationAccess || !perms.phoneState || !perms.callLog || !perms.contacts || !perms.callPhone);
+
+  const fixPermissions = async () => {
+    const next = await requestPhonePermissions();
+    setPerms(next);
+    if (!next.notificationAccess) {
+      FridayNotifications?.openPermissionSettings();
+    } else if (!next.overlay) {
+      FridayNotifications?.openOverlaySettings();
+    }
   };
+
+  if (settings && !settings.onboardingDone) {
+    return <OnboardingFlow settings={settings} onDone={reload} />;
+  }
 
   return (
     <SafeAreaView style={s.screen} edges={['top']}>
       <View style={s.header}>
         <Text style={s.title}>FRIDAY</Text>
-        <Pressable onPress={clear} hitSlop={10} accessibilityRole="button" accessibilityLabel="Clear chat">
-          <Text style={s.headerAction}>Clear</Text>
+        <Pressable onPress={() => triggerBriefing(true)} disabled={busy} style={s.briefBtn} accessibilityRole="button">
+          <Text style={s.briefBtnText}>Brief me</Text>
         </Pressable>
+      </View>
+
+      <View style={s.statusStrip}>
+        <Pressable onPress={() => router.push('/inbox')} style={s.pill}>
+          <Text style={s.pillText}>{counts.msgs} msgs</Text>
+        </Pressable>
+        <Pressable onPress={() => send('Who called me today?')} style={s.pill}>
+          <Text style={s.pillText}>{counts.missed} missed</Text>
+        </Pressable>
+        <Pressable onPress={() => send('What reminders do I have?')} style={s.pill}>
+          <Text style={s.pillText}>{counts.reminders} tasks</Text>
+        </Pressable>
+        {nativeAvailable && (
+          <Pressable
+            onPress={() => (perms.overlay ? FridayNotifications?.showIsland('speaking', '', 3000) : FridayNotifications?.openOverlaySettings())}
+            style={[s.pill, perms.overlay && s.pillActive]}
+          >
+            <Text style={[s.pillText, perms.overlay && s.pillTextActive]}>{perms.overlay ? 'Island ✓' : 'Enable Island'}</Text>
+          </Pressable>
+        )}
       </View>
 
       {!hasApiKey && (
         <Pressable style={s.banner} onPress={() => router.push('/settings')} accessibilityRole="button">
-          <Text style={s.bannerText}>Add your Gemini API key in Settings to wake me up →</Text>
+          <Text style={s.bannerText}>Add your Groq or Gemini API key in Settings to wake me up →</Text>
+        </Pressable>
+      )}
+
+      {(missingRuntime || (nativeAvailable && !perms.overlay)) && (
+        <Pressable style={s.permBanner} onPress={fixPermissions} accessibilityRole="button">
+          <Text style={s.permBannerText}>
+            {missingRuntime
+              ? 'Tap to enable Calls, Contacts, Notification & Direct Dial access →'
+              : 'Tap to enable Dynamic Island (“Display over other apps”) →'}
+          </Text>
         </Pressable>
       )}
 
       <KeyboardAvoidingView style={s.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <FlatList
-          ref={listRef}
-          data={items}
-          keyExtractor={(i) => i.id}
-          contentContainerStyle={s.list}
-          onContentSizeChange={() => listRef.current?.scrollToEnd({ animated: true })}
-          ListEmptyComponent={
-            <View style={s.empty}>
-              <Text style={s.emptyTitle}>Hello{settings?.profile.userName ? `, ${settings.profile.userName}` : ', Boss'}.</Text>
-              <Text style={s.emptyText}>
-                Try: “Remember my mom’s name is Sunita”, “What’s the weather?”, or “What do you know about me?”
-              </Text>
-              <Text style={s.emptyHint}>Tip: tap the mic on your keyboard to talk instead of typing.</Text>
-            </View>
-          }
-          renderItem={({ item }) => (
-            <Pressable
-              onLongPress={() => item.role === 'model' && speak(item.text)}
-              style={[s.bubble, item.role === 'user' ? s.userBubble : item.role === 'error' ? s.errorBubble : s.modelBubble]}
-            >
-              <Text style={item.role === 'user' ? s.userText : s.modelText}>{item.text}</Text>
-            </Pressable>
-          )}
-        />
+        <ScrollView contentContainerStyle={s.stage} keyboardShouldPersistTaps="handled">
+          <SiriOrb phase={assistantPhase} onPress={handleOrbPress} />
 
-        {busy && (
-          <View style={s.thinking}>
-            <ActivityIndicator color={t.accent} />
-            <Text style={s.thinkingText}>FRIDAY is thinking…</Text>
-            <Pressable onPress={cancel} hitSlop={10} accessibilityRole="button">
-              <Text style={s.cancel}>Stop</Text>
+          {busy && (
+            <View style={s.thinking}>
+              <ActivityIndicator color={t.accent} />
+              <Text style={s.thinkingText}>Working on it…</Text>
+              <Pressable onPress={cancel} hitSlop={10}>
+                <Text style={s.cancel}>Stop</Text>
+              </Pressable>
+            </View>
+          )}
+
+          {replyError ? (
+            <View style={s.errorBox}>
+              <Text style={s.errorText}>{replyError}</Text>
+            </View>
+          ) : latestReply ? (
+            <Pressable onLongPress={() => speak(latestReply)} style={s.responseCard}>
+              <Text style={s.responseText}>{latestReply}</Text>
             </Pressable>
-          </View>
-        )}
+          ) : (
+            <View style={s.chips}>
+              {QUICK_COMMANDS.map((p) => (
+                <Pressable key={p} style={s.chip} onPress={() => send(p)}>
+                  <Text style={s.chipText}>{p}</Text>
+                </Pressable>
+              ))}
+            </View>
+          )}
+
+          {replyCards.map((card) => (
+            <View key={card.id} style={s.replyCard}>
+              <View style={s.replyCardTop}>
+                <Text style={s.replyCardTitle}>
+                  Reply to {card.conversation} ({card.appLabel})
+                </Text>
+                <Pressable onPress={() => setReplyCards((prev) => prev.filter((c) => c.id !== card.id))}>
+                  <Text style={s.mutedAction}>Dismiss</Text>
+                </Pressable>
+              </View>
+              {card.incomingPreview ? <Text style={s.replyPreview}>“{card.incomingPreview}”</Text> : null}
+              <TextInput
+                style={s.replyInput}
+                value={card.draft}
+                editable={!card.sent && !card.sending}
+                onChangeText={(txt) =>
+                  setReplyCards((prev) => prev.map((c) => (c.id === card.id ? { ...c, draft: txt } : c)))
+                }
+                multiline
+              />
+              {card.error ? <Text style={s.errorText}>{card.error}</Text> : null}
+              {card.sent ? (
+                <Text style={s.sentText}>Sent ✓</Text>
+              ) : (
+                <Pressable
+                  style={[s.sendCardBtn, (!card.canReply || card.sending) && s.sendDisabled]}
+                  disabled={!card.canReply || card.sending}
+                  onPress={() => sendReplyCard(card)}
+                >
+                  <Text style={s.sendText}>
+                    {card.sending ? 'Sending…' : card.canReply ? 'Send now' : 'Notification expired'}
+                  </Text>
+                </Pressable>
+              )}
+            </View>
+          ))}
+        </ScrollView>
 
         <View style={s.inputRow}>
           <TextInput
             style={s.input}
             value={input}
             onChangeText={setInput}
-            placeholder="Ask FRIDAY…"
+            placeholder="Command FRIDAY (open app, reply, search web)…"
             placeholderTextColor={t.muted}
-            multiline
             editable={!busy}
-            onSubmitEditing={send}
+            onSubmitEditing={() => send()}
           />
           <Pressable
             style={[s.send, (!input.trim() || busy) && s.sendDisabled]}
-            onPress={send}
+            onPress={() => send()}
             disabled={!input.trim() || busy}
             accessibilityRole="button"
-            accessibilityLabel="Send"
           >
-            <Text style={s.sendText}>Send</Text>
+            <Text style={s.sendText}>Go</Text>
           </Pressable>
         </View>
       </KeyboardAvoidingView>
@@ -173,58 +484,85 @@ export default function ChatScreen() {
 
 const styles = (t: Theme) =>
   StyleSheet.create({
-    screen: { flex: 1, backgroundColor: t.bg },
+    screen: { flex: 1, backgroundColor: '#050912' },
     flex: { flex: 1 },
     header: {
       flexDirection: 'row',
       justifyContent: 'space-between',
       alignItems: 'center',
-      paddingHorizontal: 16,
-      paddingVertical: 12,
+      paddingHorizontal: 18,
+      paddingVertical: 10,
       borderBottomWidth: StyleSheet.hairlineWidth,
-      borderBottomColor: t.border,
+      borderBottomColor: '#1E293B',
     },
-    title: { color: t.accent, fontSize: 22, fontWeight: '800', letterSpacing: 4 },
-    headerAction: { color: t.muted, fontSize: 15 },
-    banner: { backgroundColor: t.surfaceAlt, padding: 12, margin: 12, borderRadius: 10 },
-    bannerText: { color: t.accent, fontWeight: '600' },
-    list: { padding: 12, gap: 8, flexGrow: 1 },
-    empty: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24, gap: 10 },
-    emptyTitle: { color: t.text, fontSize: 24, fontWeight: '700' },
-    emptyText: { color: t.muted, textAlign: 'center', lineHeight: 20 },
-    emptyHint: { color: t.muted, fontSize: 12, textAlign: 'center' },
-    bubble: { maxWidth: '85%', borderRadius: 16, paddingHorizontal: 14, paddingVertical: 10 },
-    userBubble: { alignSelf: 'flex-end', backgroundColor: t.userBubble },
-    modelBubble: { alignSelf: 'flex-start', backgroundColor: t.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: t.border },
-    errorBubble: { alignSelf: 'flex-start', backgroundColor: t.surfaceAlt, borderWidth: 1, borderColor: t.danger },
-    userText: { color: '#fff', fontSize: 16, lineHeight: 22 },
-    modelText: { color: t.text, fontSize: 16, lineHeight: 22 },
-    thinking: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 16, paddingVertical: 6 },
-    thinkingText: { color: t.muted, flex: 1 },
-    cancel: { color: t.danger, fontWeight: '600' },
+    title: { color: '#38BDF8', fontSize: 20, fontWeight: '800', letterSpacing: 5 },
+    briefBtn: { backgroundColor: '#0E172A', borderRadius: 14, paddingHorizontal: 12, paddingVertical: 6, borderWidth: 1, borderColor: '#38BDF8' },
+    briefBtnText: { color: '#38BDF8', fontSize: 12, fontWeight: '700' },
+    statusStrip: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 6,
+      paddingHorizontal: 14,
+      paddingVertical: 8,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: '#1E293B',
+    },
+    pill: { backgroundColor: '#0E1626', borderRadius: 12, paddingHorizontal: 10, paddingVertical: 5, borderWidth: StyleSheet.hairlineWidth, borderColor: '#1E293B' },
+    pillActive: { borderColor: '#38BDF8', backgroundColor: '#132238' },
+    pillText: { color: '#CBD5E1', fontSize: 12, fontWeight: '600' },
+    pillTextActive: { color: '#38BDF8' },
+    banner: { backgroundColor: '#132238', padding: 10, marginHorizontal: 14, marginTop: 8, borderRadius: 10 },
+    bannerText: { color: '#38BDF8', fontWeight: '600' },
+    permBanner: { backgroundColor: '#0E1626', padding: 10, marginHorizontal: 14, marginTop: 8, borderRadius: 10, borderWidth: 1, borderColor: '#38BDF8' },
+    permBannerText: { color: '#E2E8F0', fontSize: 12.5, lineHeight: 18 },
+    stage: { flexGrow: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 20, paddingVertical: 16, gap: 16 },
+    responseCard: {
+      width: '100%',
+      backgroundColor: 'rgba(15, 23, 42, 0.85)',
+      borderRadius: 18,
+      paddingHorizontal: 16,
+      paddingVertical: 14,
+      borderWidth: 1,
+      borderColor: 'rgba(56, 189, 248, 0.28)',
+    },
+    responseText: { color: '#F1F5F9', fontSize: 15.5, lineHeight: 22, textAlign: 'center' },
+    chips: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 8, width: '100%' },
+    chip: { backgroundColor: '#0E1626', borderRadius: 16, paddingHorizontal: 13, paddingVertical: 8, borderWidth: 1, borderColor: '#1E293B' },
+    chipText: { color: '#38BDF8', fontSize: 13, fontWeight: '600' },
+    thinking: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+    thinkingText: { color: '#94A3B8', fontWeight: '600' },
+    cancel: { color: '#FB7185', fontWeight: '700' },
+    errorBox: { width: '100%', backgroundColor: '#1E1018', borderRadius: 12, padding: 12, borderWidth: 1, borderColor: '#FB7185' },
+    errorText: { color: '#FB7185', fontSize: 13.5, textAlign: 'center' },
+    replyCard: { width: '100%', backgroundColor: '#0E1626', borderRadius: 14, padding: 12, gap: 8, borderWidth: 1, borderColor: '#38BDF8' },
+    replyCardTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+    replyCardTitle: { color: '#38BDF8', fontWeight: '700', fontSize: 14 },
+    mutedAction: { color: '#94A3B8', fontSize: 13 },
+    replyPreview: { color: '#94A3B8', fontStyle: 'italic', fontSize: 13 },
+    replyInput: { backgroundColor: '#152036', color: '#F1F5F9', borderRadius: 10, padding: 10, fontSize: 15, minHeight: 42 },
+    sendCardBtn: { backgroundColor: '#38BDF8', borderRadius: 10, paddingVertical: 10, alignItems: 'center' },
+    sentText: { color: '#3fb950', fontWeight: '700' },
     inputRow: {
       flexDirection: 'row',
-      alignItems: 'flex-end',
+      alignItems: 'center',
       gap: 8,
       padding: 10,
       borderTopWidth: StyleSheet.hairlineWidth,
-      borderTopColor: t.border,
-      backgroundColor: t.bg,
+      borderTopColor: '#1E293B',
+      backgroundColor: '#050912',
     },
     input: {
       flex: 1,
-      maxHeight: 120,
-      minHeight: 44,
-      backgroundColor: t.surface,
-      color: t.text,
+      height: 44,
+      backgroundColor: '#0E1626',
+      color: '#F1F5F9',
       borderRadius: 22,
       paddingHorizontal: 16,
-      paddingVertical: 10,
-      fontSize: 16,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: t.border,
+      fontSize: 15,
+      borderWidth: 1,
+      borderColor: '#1E293B',
     },
-    send: { backgroundColor: t.accent, borderRadius: 22, paddingHorizontal: 18, height: 44, justifyContent: 'center' },
+    send: { backgroundColor: '#38BDF8', borderRadius: 22, paddingHorizontal: 18, height: 44, justifyContent: 'center' },
     sendDisabled: { opacity: 0.4 },
-    sendText: { color: '#00131f', fontWeight: '700' },
+    sendText: { color: '#00131f', fontWeight: '800' },
   });

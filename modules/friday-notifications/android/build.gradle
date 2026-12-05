@@ -20,4 +20,5 @@ android {
 dependencies {
   // NotificationCompat.MessagingStyle: reads sender + text from chat notifications.
   implementation "androidx.core:core:1.13.1"
+  compileOnly "com.facebook.react:react-android"
 }
