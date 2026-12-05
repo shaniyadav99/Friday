@@ -6,6 +6,7 @@ import * as Location from 'expo-location';
 import type { SQLiteDatabase } from 'expo-sqlite';
 import type { FunctionDeclaration } from './gemini';
 import { addMemory, deleteMemory, getMemories } from '../lib/db';
+import { appName, getRecentIncoming, nativeAvailable, syncCapturedMessages } from '../lib/messages';
 
 type ToolContext = { db: SQLiteDatabase };
 type Handler = (args: Record<string, unknown>, ctx: ToolContext) => Promise<Record<string, unknown>>;
@@ -122,6 +123,44 @@ const TOOLS: { decl: FunctionDeclaration; run: Handler }[] = [
     },
   },
 ];
+
+TOOLS.push({
+  decl: {
+    name: 'get_recent_messages',
+    description:
+      'Read recent incoming chat messages (WhatsApp, SMS, Telegram…) captured from the phone\'s notifications. ' +
+      'Use for "any new messages?", "what did Mom say?", "summarise my WhatsApp". Results include status: new (unhandled), replied, ignored.',
+    parameters: {
+      type: 'object',
+      properties: {
+        contact: { type: 'string', description: 'Optional person or group name to filter by.' },
+        limit: { type: 'number', description: 'Max messages, default 20.' },
+      },
+    },
+  },
+  run: async (args, { db }) => {
+    if (!nativeAvailable) {
+      return { error: 'Message reading needs the FRIDAY development build; it is not available in Expo Go.' };
+    }
+    await syncCapturedMessages(db);
+    const rows = await getRecentIncoming(db, {
+      contains: args.contact ? String(args.contact) : undefined,
+      limit: args.limit ? Number(args.limit) : undefined,
+    });
+    return {
+      count: rows.length,
+      messages: rows.map((m) => ({
+        app: appName(m.app),
+        chat: m.conversation,
+        from: m.sender,
+        text: m.text,
+        at: new Date(m.timestamp).toLocaleString(),
+        status: m.status,
+      })),
+      note: 'Only messages that arrived as notifications after FRIDAY got notification access are available.',
+    };
+  },
+});
 
 export const toolDeclarations = TOOLS.map((t) => t.decl);
 

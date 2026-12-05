@@ -6,6 +6,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useSQLiteContext } from 'expo-sqlite';
 import { useFocusEffect } from 'expo-router';
 import { listModels, type ModelInfo } from '../ai/gemini';
+import FridayNotifications from '../../modules/friday-notifications';
+import { SUPPORTED_APPS } from '../lib/messages';
 import {
   DEFAULT_MODEL,
   deleteApiKey,
@@ -31,6 +33,9 @@ export default function SettingsScreen() {
   const [models, setModels] = useState<ModelInfo[]>([]);
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const [loading, setLoading] = useState(false);
+  const [notifAccess, setNotifAccess] = useState(false);
+  const [allowedApps, setAllowedApps] = useState<string[]>([]);
+  const [announce, setAnnounce] = useState(false);
 
   useFocusEffect(
     useCallback(() => {
@@ -39,9 +44,25 @@ export default function SettingsScreen() {
         setModel(settings.model);
         setSpeakReplies(settings.speakReplies);
         setHasKey(Boolean(key));
+        if (FridayNotifications) {
+          setNotifAccess(FridayNotifications.isPermissionGranted());
+          setAllowedApps(FridayNotifications.getAllowedApps());
+          setAnnounce(FridayNotifications.getAnnounce());
+        }
       })();
     }, [db]),
   );
+
+  const toggleApp = (pkg: string, on: boolean) => {
+    const next = on ? [...new Set([...allowedApps, pkg])] : allowedApps.filter((p) => p !== pkg);
+    setAllowedApps(next);
+    FridayNotifications?.setAllowedApps(next);
+  };
+
+  const toggleAnnounce = (on: boolean) => {
+    setAnnounce(on);
+    FridayNotifications?.setAnnounce(on);
+  };
 
   const testAndLoad = async (key: string) => {
     setLoading(true);
@@ -170,6 +191,36 @@ export default function SettingsScreen() {
           <Switch value={speakReplies} onValueChange={toggleSpeak} />
         </View>
         <Text style={s.muted}>To talk to FRIDAY, tap the microphone on your keyboard. Hands-free “Hey FRIDAY” comes in a later phase.</Text>
+
+        <Text style={[s.h2, s.section]}>Messages</Text>
+        {!FridayNotifications ? (
+          <Text style={s.muted}>Reading WhatsApp/SMS needs the FRIDAY development build (not available in Expo Go).</Text>
+        ) : (
+          <>
+            <View style={s.row}>
+              <Text style={notifAccess ? s.ok : s.dangerText}>
+                Notification access: {notifAccess ? 'on ✓' : 'off'}
+              </Text>
+              <Pressable onPress={() => FridayNotifications?.openPermissionSettings()} accessibilityRole="button">
+                <Text style={s.current}>{notifAccess ? 'Manage' : 'Turn on'}</Text>
+              </Pressable>
+            </View>
+            <Text style={s.muted}>FRIDAY only reads new notifications from the apps you switch on below. Messages are stored on this phone.</Text>
+            {SUPPORTED_APPS.map((a) => (
+              <View key={a.pkg} style={s.row}>
+                <Text style={s.text}>{a.name}</Text>
+                <Switch value={allowedApps.includes(a.pkg)} onValueChange={(on) => toggleApp(a.pkg, on)} />
+              </View>
+            ))}
+            <View style={s.row}>
+              <Text style={s.text}>Announce new messages aloud (sender name only)</Text>
+              <Switch value={announce} onValueChange={toggleAnnounce} />
+            </View>
+            <Text style={s.muted}>
+              Replies are sent only when you tap Send in the Inbox. Automated replies can break WhatsApp’s terms, so FRIDAY never sends on her own.
+            </Text>
+          </>
+        )}
 
         <Text style={[s.h2, s.section]}>Privacy</Text>
         <Text style={s.muted}>

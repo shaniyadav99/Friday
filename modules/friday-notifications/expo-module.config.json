@@ -1,0 +1,6 @@
+{
+  "platforms": ["android"],
+  "android": {
+    "modules": ["com.shaniyadav.friday.notifications.FridayNotificationsModule"]
+  }
+}

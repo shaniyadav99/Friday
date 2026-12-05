@@ -4,7 +4,7 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
 export const DB_NAME = 'friday.db';
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 
 export async function migrate(db: SQLiteDatabase) {
   const row = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
@@ -30,6 +30,35 @@ export async function migrate(db: SQLiteDatabase) {
         key TEXT PRIMARY KEY NOT NULL,
         value TEXT NOT NULL
       );
+    `);
+  }
+
+  if (current < 2) {
+    // Phase 2: messages captured from notifications + replies you sent (style learning).
+    await db.execAsync(`
+      CREATE TABLE IF NOT EXISTS incoming_messages (
+        id TEXT PRIMARY KEY NOT NULL,   -- native de-dup id
+        notif_key TEXT NOT NULL,        -- Android notification key (for quick reply)
+        app TEXT NOT NULL,              -- package, e.g. com.whatsapp
+        conversation TEXT NOT NULL,
+        sender TEXT NOT NULL,
+        text TEXT NOT NULL,
+        is_group INTEGER NOT NULL DEFAULT 0,
+        can_reply INTEGER NOT NULL DEFAULT 0,
+        timestamp INTEGER NOT NULL,
+        status TEXT NOT NULL DEFAULT 'new' -- 'new' | 'replied' | 'ignored'
+      );
+      CREATE INDEX IF NOT EXISTS idx_incoming_conv ON incoming_messages (app, conversation, timestamp);
+      CREATE TABLE IF NOT EXISTS sent_replies (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        app TEXT NOT NULL,
+        conversation TEXT NOT NULL,
+        incoming_text TEXT NOT NULL,
+        reply_text TEXT NOT NULL,
+        was_edited INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_replies_conv ON sent_replies (conversation, created_at);
     `);
   }
 

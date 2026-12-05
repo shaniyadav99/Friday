@@ -14,6 +14,10 @@ export default function RootLayout() {
             <NativeTabs.Trigger.Label>FRIDAY</NativeTabs.Trigger.Label>
             <NativeTabs.Trigger.Icon sf="bubble.left.and.bubble.right.fill" md="chat" />
           </NativeTabs.Trigger>
+          <NativeTabs.Trigger name="inbox">
+            <NativeTabs.Trigger.Label>Inbox</NativeTabs.Trigger.Label>
+            <NativeTabs.Trigger.Icon sf="tray.fill" md="inbox" />
+          </NativeTabs.Trigger>
           <NativeTabs.Trigger name="profile">
             <NativeTabs.Trigger.Label>Profile</NativeTabs.Trigger.Label>
             <NativeTabs.Trigger.Icon sf="person.fill" md="person" />

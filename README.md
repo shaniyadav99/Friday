@@ -7,10 +7,20 @@ A personal assistant inspired by Tony Stark's FRIDAY. React Native (Expo) app wi
 | Phase | Feature | Status |
 |---|---|---|
 | 1 | Chat with FRIDAY, long-term memory, profile, voice replies, weather/time tools, secure API key | ✅ Built |
-| 2 | Read incoming WhatsApp/SMS notifications, summarise, suggest replies in your style, approve → send | ⏳ Next (needs a development build) |
+| 2 | Read incoming WhatsApp/SMS notifications, summarise, suggest replies in your style, approve → send | ✅ Built (needs the development build) |
 | 3 | Announce incoming calls by voice, call log Q&A | ⏳ |
 | 4 | Hands-free "Hey FRIDAY" wake word | ⏳ |
 | 5 | Proactive: morning briefing, reminders, urgent-message alerts | ⏳ |
+
+## Phase 2 — Messages
+
+- **Native module** `modules/friday-notifications` (Kotlin): a `NotificationListenerService` that reads new chat notifications from the apps you enable (default: WhatsApp, WhatsApp Business, Google Messages), keeps them even while the app is closed, can announce the sender aloud, and sends replies through the notification's quick-reply action.
+- **Inbox tab:** new messages grouped by chat → **Suggest reply** (drafted in your style from your profile, memories and past replies) → edit → **Send** or **Ignore**. An optional hint like "say I'll call later" steers the draft.
+- **Learning:** every reply you send is saved per chat and used as a style example for future drafts.
+- **Chat tool:** ask FRIDAY "any new messages?" or "what did Mom say?" (`get_recent_messages`).
+- **Safety:** FRIDAY never sends on her own — you tap Send. Automated WhatsApp replies can break WhatsApp's terms.
+
+Limits: only messages that arrive as notifications **after** access is granted (no chat history, nothing from muted chats); replying needs the notification to still be showing.
 
 ## How it works
 
@@ -37,7 +47,18 @@ src/
 - **Storage:** everything (chat, memories, profile) is on the phone in SQLite. The API key is in encrypted SecureStore — never in code or git.
 - **Default model:** `gemini-flash-lite-latest` (fastest). Change in Settings → Model.
 
-## Run it on your phone (phase 1 works in Expo Go)
+## Run the full app (phase 2+) on your Android phone
+
+Needs: Node.js, JDK 17, Android SDK (Android Studio installs it), phone with **USB debugging** on and connected by USB.
+
+```sh
+npm install
+npx expo run:android     # builds + installs FRIDAY on the connected phone, starts Metro
+```
+
+Then on the phone: **Settings tab → Messages → Turn on** notification access for FRIDAY, choose apps, add your Gemini key.
+
+## Quick try in Expo Go (phase 1 only)
 
 1. Install **Expo Go** (SDK 58) from the Play Store.
 2. On your Mac:
