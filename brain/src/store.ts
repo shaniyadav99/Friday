@@ -44,6 +44,7 @@ export class Store {
     const version = this.tableExists('kv') ? this.getKV<number>('schema_version', 0) : 0;
     if (version < 1) this.migrateV1();
     if (version < 2) this.migrateV2();
+    if (version < 3) this.migrateV3();
   }
 
   private migrateV1() {
@@ -253,6 +254,48 @@ export class Store {
       CREATE INDEX IF NOT EXISTS idx_activity_ts ON activity_log (ts);
     `);
     this.setKV('schema_version', 2);
+  }
+
+  /** Phase G — FRIDAY's own ML models: training examples, people stats, reach-out outcomes. */
+  private migrateV3() {
+    this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS ml_examples (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        model TEXT NOT NULL,                   -- importance
+        ts INTEGER NOT NULL,                   -- when the event happened
+        created_at INTEGER NOT NULL,
+        features TEXT NOT NULL,                -- JSON named features
+        person TEXT NOT NULL DEFAULT '',
+        app TEXT NOT NULL DEFAULT '',
+        obs_id INTEGER NOT NULL DEFAULT 0,     -- observation created from it, if any
+        label REAL,                            -- NULL until a signal arrives
+        weight REAL NOT NULL DEFAULT 0,        -- trust in the label
+        label_source TEXT NOT NULL DEFAULT ''
+      );
+      CREATE INDEX IF NOT EXISTS idx_ml_pending ON ml_examples (model, label, ts);
+      CREATE INDEX IF NOT EXISTS idx_ml_person ON ml_examples (person, ts);
+      CREATE INDEX IF NOT EXISTS idx_ml_obs ON ml_examples (obs_id);
+
+      CREATE TABLE IF NOT EXISTS person_stats (
+        person TEXT PRIMARY KEY,
+        inbound REAL NOT NULL DEFAULT 0,
+        engaged REAL NOT NULL DEFAULT 0,
+        missed REAL NOT NULL DEFAULT 0,
+        outbound REAL NOT NULL DEFAULT 0,
+        thumbs REAL NOT NULL DEFAULT 0,
+        last_ts INTEGER NOT NULL DEFAULT 0
+      );
+
+      CREATE TABLE IF NOT EXISTS reachouts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        outbox_id INTEGER NOT NULL,
+        ts INTEGER NOT NULL,
+        slot INTEGER NOT NULL,
+        outcome INTEGER                         -- 1 engaged, 0 ignored, NULL pending
+      );
+      CREATE INDEX IF NOT EXISTS idx_reachouts_pending ON reachouts (outcome, ts);
+    `);
+    this.setKV('schema_version', 3);
   }
 
   private tableExists(name: string) {

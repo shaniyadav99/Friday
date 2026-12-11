@@ -7,6 +7,7 @@ import { complete, parseJsonLoose } from './llm';
 import type { Tier } from './llm';
 import { getProfile, history, recall, recentEpisodes } from './memory';
 import { getPlaybook, listRules, openLoops, openQuestions } from './training';
+import { routerLearn, routerPredict } from './ml/learn';
 import { computeRoutine, describeRoutine } from './routine';
 import { runTool, toolSchemas, type ToolContext } from './tools';
 import { fmtLocal } from './time';
@@ -77,8 +78,20 @@ const KEYWORDS: [AgentName, RegExp][] = [
 ];
 
 /** Fast routing: keyword hit first (free), otherwise a tiny LLM call, fallback companion. */
-export async function routeTurn(env: Env, text: string): Promise<AgentName> {
-  for (const [agent, re] of KEYWORDS) if (re.test(text)) return agent;
+export async function routeTurn(env: Env, text: string, store?: Store): Promise<AgentName> {
+  // 1. Keywords (free) — also teach FRIDAY's own router.
+  for (const [agent, re] of KEYWORDS) {
+    if (re.test(text)) {
+      if (store) routerLearn(store, text, agent, 0.5);
+      return agent;
+    }
+  }
+  // 2. FRIDAY's own router, once it has learned enough to be trusted.
+  if (store) {
+    const own = routerPredict(store, text);
+    if (own.confident) return own.label;
+  }
+  // 3. LLM router — its answer becomes a training label for the own router.
   try {
     const { message } = await complete(env, {
       tier: 'fast',
@@ -94,9 +107,14 @@ export async function routeTurn(env: Env, text: string): Promise<AgentName> {
         { role: 'user', content: text.slice(0, 600) },
       ],
     });
-    const word = (message.content ?? '').toLowerCase().match(/companion|coach|teacher|researcher|health/)?.[0];
-    return (word as AgentName) ?? 'companion';
+    const word = (message.content ?? '').toLowerCase().match(/companion|coach|teacher|researcher|health/)?.[0] as AgentName | undefined;
+    if (word && store) routerLearn(store, text, word, 0.7);
+    return word ?? 'companion';
   } catch {
+    if (store) {
+      const own = routerPredict(store, text);
+      if (own.p >= 0.5) return own.label;
+    }
     return 'companion';
   }
 }

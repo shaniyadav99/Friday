@@ -5,6 +5,9 @@ import type { Store } from './store';
 import { getPlaybook, learningStats, listRules, openLoops, openQuestions } from './training';
 import { computeRoutine } from './routine';
 import { fmtLocal, localParts } from './time';
+import { modelStats } from './ml/learn';
+
+const clean = (reason: string) => reason.replace(/^\[(proactive|timed)\]\s*/g, '').replace(/^\[(proactive|timed)\]\s*/g, '');
 
 export function buildMind(store: Store, tz: string, userName: string, now = Date.now()) {
   const hour = localParts(now, tz).hour;
@@ -19,7 +22,7 @@ export function buildMind(store: Store, tz: string, userName: string, now = Date
 
   const working = upcoming
     .filter((w) => w.kind === 'checkin' && w.at - now < 2 * 60_000)
-    .map((w) => ({ id: w.id, agent: w.agent, what: w.reason.slice(0, 160) }));
+    .map((w) => ({ id: w.id, agent: w.agent, what: clean(w.reason).slice(0, 160) }));
 
   return {
     greeting: `${greeting}, ${userName}`,
@@ -59,7 +62,7 @@ export function buildMind(store: Store, tz: string, userName: string, now = Date
       at: fmtLocal(w.at, tz),
       kind: w.kind,
       agent: w.agent,
-      what: w.kind === 'reflect' ? 'Nightly reflection — update what I know about you' : w.kind === 'rule' ? `Rule: ${ruleText(w.reason)}` : w.reason.slice(0, 160),
+      what: w.kind === 'reflect' ? 'Nightly reflection — update what I know about you' : w.kind === 'rule' ? `Rule: ${ruleText(w.reason)}` : clean(w.reason).slice(0, 160),
     })),
     goals: store.all('SELECT id, title, progress, target_date FROM goals WHERE status = ? ORDER BY id', 'active'),
     learned: {
@@ -67,6 +70,7 @@ export function buildMind(store: Store, tz: string, userName: string, now = Date
       routineConfidence: computeRoutine(store, tz, now).confidence,
       rules: rules.map((r) => ({ id: r.id, text: r.text, fired: r.fired_count })),
       playbook: getPlaybook(store),
+      models: modelStats(store, tz, now),
     },
   };
 }

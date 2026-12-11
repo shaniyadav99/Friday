@@ -226,6 +226,8 @@ export default function MindScreen() {
                 </Text>
               </Card>
 
+              {mind.learned.models ? <ModelsCard t={t} models={mind.learned.models} /> : null}
+
               {mind.learned.rules.map((r) => (
                 <Card key={`r${r.id}`} t={t}>
                   <Text style={body}>{r.text}</Text>
@@ -305,6 +307,31 @@ export default function MindScreen() {
         }}
       />
     </SafeAreaView>
+  );
+}
+
+function ModelsCard({ t, models }: { t: Theme; models: NonNullable<BrainMind['learned']['models']> }) {
+  const line = { color: t.muted, fontSize: 13, marginTop: 4 } as const;
+  const mode = (m: string) => (m === 'active' ? 'deciding on her own' : 'still learning');
+  return (
+    <Card t={t}>
+      <Text style={{ color: t.text, fontSize: 15, fontWeight: '700' }}>Her own models</Text>
+      <Text style={line}>
+        What matters to you: {models.importance.accuracy}% accurate on {models.importance.learnedFrom} signals · {mode(models.importance.mode)}
+      </Text>
+      <Text style={line}>
+        Understanding requests: {models.router.accuracy}% on {models.router.learnedFrom} · {mode(models.router.mode)}
+      </Text>
+      {models.timing.length ? (
+        <Text style={line}>Best times to reach you: {models.timing.map((s) => `${s.hour}:00`).join(', ')}</Text>
+      ) : null}
+      {models.people.length ? (
+        <Text style={line}>
+          Important people: {models.people.filter((p) => p.tier === 'close').map((p) => p.person).join(', ') || 'still learning'}
+        </Text>
+      ) : null}
+      <Text style={line}>Every 👍 / 👎 / dismiss trains these directly.</Text>
+    </Card>
   );
 }
 

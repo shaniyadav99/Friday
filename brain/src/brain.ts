@@ -12,6 +12,9 @@ import { computeRoutine, isLikelyAsleep, recordActivity, reflectionTime, wakeTim
 import { reflect } from './reflect';
 import { addObservation, processEvents, runRuleAction, type Effects } from './attention';
 import { buildMind } from './mind';
+import { labelObservation, modelStats } from './ml/learn';
+import { observePerson } from './ml/people';
+import { betterTime, expireReachouts, recordEngagement, recordReachout } from './ml/timing';
 import {
   answerQuestion,
   applyFeedback,
@@ -97,14 +100,17 @@ export class FridayBrain extends DurableObject<Env> {
   /* ------------------------------ outbox ------------------------------ */
 
   private async enqueue(title: string, body: string, priority: OutboxItem['priority'], agent: string) {
-    this.store.run(
+    const now = Date.now();
+    const outboxId = this.store.insert(
       'INSERT INTO outbox (ts, title, body, priority, agent) VALUES (?, ?, ?, ?, ?)',
-      Date.now(),
+      now,
       title,
       body,
       priority,
       agent,
     );
+    // Timing model learns from whether non-urgent messages get a reaction.
+    if (priority === 'normal' || priority === 'low') recordReachout(this.store, outboxId, now, this.tz);
     const topic = this.env.NTFY_TOPIC;
     if (!topic) return;
     const prio = { low: 2, normal: 3, high: 4, urgent: 5 }[priority];
@@ -140,7 +146,8 @@ export class FridayBrain extends DurableObject<Env> {
     if (!clean) return { reply: '', agent: 'companion', toolsUsed: [] };
 
     recordActivity(this.store, now, this.tz, 'chat');
-    const agent = await routeTurn(this.env, clean);
+    recordEngagement(this.store, now);
+    const agent = await routeTurn(this.env, clean, this.store);
     const actions: DeviceAction[] = [];
     const ctx = this.toolCtx(now, actions);
     const run = await runAgent({ agent, userText: clean, ctx, voice: opts.voice });
@@ -171,6 +178,8 @@ export class FridayBrain extends DurableObject<Env> {
       if (!e || typeof e.type !== 'string' || !Number.isFinite(e.ts)) continue;
       const ts = Math.min(Math.round(e.ts), now);
       accepted.push({ type: e.type, ts, data: e.data ?? {} });
+      observePerson(this.store, accepted[accepted.length - 1], now);
+      if (e.type === 'app_open' && /friday/i.test(String(e.data?.app ?? ''))) recordEngagement(this.store, ts);
       this.store.run('INSERT INTO events (type, ts, data) VALUES (?, ?, ?)', e.type.slice(0, 40), ts, JSON.stringify(e.data ?? {}).slice(0, 4_000));
       const direction = typeof e.data?.direction === 'string' ? e.data.direction : '';
       if (USER_ACTIVE.has(e.type) || (e.type === 'call' && (direction === 'outgoing' || direction === 'answered'))) {
@@ -179,7 +188,8 @@ export class FridayBrain extends DurableObject<Env> {
       stored++;
     }
     // Attention loop: rules, first-unlock briefing, triage. Never fails the upload.
-    let attention = { ruled: 0, triaged: 0, observed: 0 };
+    expireReachouts(this.store, now);
+    let attention = { ruled: 0, triaged: 0, observed: 0, byModel: 0, learned: 0 };
     try {
       attention = await processEvents(this.store, this.env, accepted, this.effects(now), now, this.tz);
     } catch (e) {
@@ -226,11 +236,18 @@ export class FridayBrain extends DurableObject<Env> {
   /* ------------------------------ training & Mind ------------------------------ */
 
   async mind() {
+    recordEngagement(this.store, Date.now()); // opening the Mind screen = paying attention to her
     return buildMind(this.store, this.tz, this.env.USER_NAME || 'Boss');
   }
 
   async feedback(input: { target_type: string; target_id: number; rating: number; correction?: string }) {
-    return applyFeedback(this.store, this.env, input);
+    const now = Date.now();
+    recordEngagement(this.store, now);
+    // Explicit judgement on something she noticed is the strongest training signal for her own model.
+    if (input.target_type === 'observation' && (input.rating !== 0 || input.correction)) {
+      labelObservation(this.store, input.target_id, input.rating > 0, 1, 'feedback', now);
+    }
+    return applyFeedback(this.store, this.env, input, now);
   }
 
   async playbook() {
@@ -259,6 +276,7 @@ export class FridayBrain extends DurableObject<Env> {
 
   async dismissObservation(id: number) {
     this.store.run("UPDATE observations SET status = 'dismissed' WHERE id = ?", id);
+    labelObservation(this.store, id, false, 0.7, 'dismiss');
     return { ok: true };
   }
 
@@ -271,6 +289,7 @@ export class FridayBrain extends DurableObject<Env> {
     const now = Date.now();
     return {
       learning: learningStats(this.store, now),
+      models: modelStats(this.store, this.tz, now),
       now: fmtLocal(now, this.tz),
       profile: getProfile(this.store),
       routine: computeRoutine(this.store, this.tz, now),
@@ -326,6 +345,15 @@ export class FridayBrain extends DurableObject<Env> {
           continue;
         }
 
+        // Proactive (self-initiated) messages wait for a moment when the user usually responds.
+        if (w.reason.startsWith('[proactive]')) {
+          const later = betterTime(this.store, now, this.tz);
+          if (later) {
+            this.store.run('UPDATE wakeups SET at = ?, reason = ? WHERE id = ?', later, w.reason.replace('[proactive]', '[timed]'), w.id);
+            continue;
+          }
+        }
+
         const agent = (w.agent in SPECIALISTS ? w.agent : 'companion') as AgentName;
         const run = await runAgent({
           agent,
@@ -355,6 +383,7 @@ export class FridayBrain extends DurableObject<Env> {
       }
     }
 
+    expireReachouts(this.store, Date.now());
     this.ensureReflection(Date.now());
     await this.armAlarm();
   }

@@ -118,6 +118,42 @@ C1 (confirm before sending) and C2 (on-device wake word) still matter — do the
 
 ---
 
+## Phase G — FRIDAY's own ML (no LLM needed to learn you)
+
+Shani does not want her learning to depend on LLM providers. Principle: **what she knows and how she judges
+lives in her own models + database**; LLMs are only a replaceable language engine.
+Code: `brain/src/ml/` (plain TypeScript, no libraries, weights stored in the Durable Object's SQLite).
+
+### Written WITHOUT compiling (branch `feat/colleague-brain`) — verify with FV
+- [x] G1. **Importance model** (`ml/learn.ts`, `ml/linear.ts`, `ml/features.ts`): online logistic regression over hashed features
+      (person, app, time, text words, urgency/money/work cues, repeats, learned person tier). Every notification/call is stored in
+      `ml_examples`; labels arrive from 👍/👎 (1.0), dismiss (0.7), rules (0.8), calling back / opening the app (0.3–0.4),
+      ignored 6 h (0.15) and LLM triage (0.3, distillation). Progressive validation (test-then-train). When ≥60 trusted labels
+      and ≥78 % accuracy → **active**: she skips the LLM for anything she is sure about (p<0.15 ignore, p>0.85 notify).
+- [x] G2. **Timing model** (`ml/timing.ts`): Beta bandit per weekday/weekend × hour. Success = you engage within 45 min of a
+      non-urgent message (open Mind, chat, feedback); failure = nothing in 2 h. Proactive check-ins (`[proactive]` from reflection)
+      wait for a clearly better hour. Reminders you asked for are never delayed.
+- [x] G3. **People model** (`ml/people.ts`): decayed counts of inbound, missed, outbound, engaged, 👍/👎 per person → tier
+      (unknown / rare / regular / close) used as a feature by G1.
+- [x] G4. **Own intent router**: softmax over words; learns from keyword routes (0.5) and the LLM router (0.7); routes alone once
+      ≥80 labels and ≥80 % accurate with p ≥ 0.75.
+- [x] G5. Mind screen "Her own models" card + `models` in `/mind` and `/state`. Tests: `brain/test/ml.test.ts`.
+
+### Still to build
+- [ ] G6. **On-device wake word** (replaces C2): small keyword-spotting model on the phone (openWakeWord ONNX or a custom
+      MFCC + small CNN trained on Shani's own "Friday" recordings, recorded during onboarding). Only then stream to STT.
+- [ ] G7. **Mood / energy model**: features from sleep, HRV, resting HR, steps, chat length/tone, phone usage at night;
+      label = one-tap daily mood check-in (😞 😐 🙂 😄). Used to adapt tone, workload and check-in timing.
+- [ ] G8. **Reply-style model** for drafts: n-gram / retrieval model over Shani's own sent replies per person, so drafts sound
+      like them without an LLM; LLM only polishes if available.
+- [ ] G9. **Self-hosted language model**: open-weight model (Qwen / Llama / Gemma) with a LoRA fine-tuned on Shani's
+      conversations + corrections (free Kaggle/Colab GPU), served via Cloudflare Workers AI LoRA or on-device (llama.cpp/MLC).
+      Cloud LLMs become optional fallback only.
+- [ ] G10. Model backup/export (`GET /export` includes weights) and a "reset model" button per model.
+- [ ] G11. Offline evaluation script: replay labelled `ml_examples` to report precision/recall of the importance model weekly.
+
+---
+
 ## Phase C — Fix mistakes found in the review of the phone app
 
 - [ ] C1. **Auto-send:** `send_whatsapp_message` auto-taps Send through Accessibility and the prompt forces it ("ALWAYS call… do NOT say it is restricted"). Make it confirm-first (preview + Send button / spoken "send it?"). Same for `send_reply`.

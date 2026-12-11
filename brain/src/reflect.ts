@@ -142,7 +142,7 @@ Rules for checkins: 0-3 for the next day, only when genuinely helpful (follow up
     const at = nextLocalTime(c.local_time, tz, now);
     if (at - now > 36 * 3_600_000 || isLikelyAsleep(routine, at, tz)) continue;
     const agent = AGENTS.includes(c.agent as AgentName) ? (c.agent as AgentName) : 'companion';
-    ctx.schedule(at, 'checkin', agent, c.reason);
+    ctx.schedule(at, 'checkin', agent, `[proactive] ${c.reason}`);
     scheduled++;
   }
 
@@ -155,7 +155,7 @@ Rules for checkins: 0-3 for the next day, only when genuinely helpful (follow up
         at,
         'checkin',
         'companion',
-        'Weekly review. Use recall and list_rules to tell the user, in 4-6 short lines: what you learned about them this week, rules/playbook changes, ' +
+        '[proactive] Weekly review. Use recall and list_rules to tell the user, in 4-6 short lines: what you learned about them this week, rules/playbook changes, ' +
           'what you did for them, and one thing you are unsure about. End by asking them to correct anything wrong.',
       );
       store.setKV('last_weekly_review', now);
@@ -169,6 +169,8 @@ Rules for checkins: 0-3 for the next day, only when genuinely helpful (follow up
   store.run("DELETE FROM wakeups WHERE status != 'pending' AND at < ?", now - 30 * DAY);
   store.run("DELETE FROM observations WHERE ts < ? AND status != 'new'", now - 30 * DAY);
   store.run('DELETE FROM activity_log WHERE ts < ?', now - 60 * DAY);
+  store.run('DELETE FROM ml_examples WHERE created_at < ?', now - 120 * DAY);
+  store.run('DELETE FROM reachouts WHERE ts < ?', now - 120 * DAY);
   store.setKV('last_reflection', now);
 
   return { scheduled, newFacts: out.new_facts?.length ?? 0 };

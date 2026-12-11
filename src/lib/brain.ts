@@ -367,6 +367,13 @@ export type BrainMind = {
     openQuestions: number;
     routineConfidence: string;
     playbook: string;
+    /** FRIDAY's own ML models (no LLM): they learn from your feedback and behaviour. */
+    models?: {
+      importance: { examples: number; labelled: number; learnedFrom: number; accuracy: number; mode: 'learning' | 'active' };
+      router: { learnedFrom: number; accuracy: number; mode: 'learning' | 'active' };
+      timing: { hour: number; mean: number; trials: number }[];
+      people: { person: string; tier: string; engagement: number; contacts: number }[];
+    };
   };
 };
 
