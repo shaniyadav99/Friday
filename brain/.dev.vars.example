@@ -1,0 +1,8 @@
+# Copy to .dev.vars for `npm run dev` (local only, git-ignored).
+# For production use: npx wrangler secret put <NAME>
+FRIDAY_TOKEN=make-a-long-random-string
+GROQ_API_KEY=
+GEMINI_API_KEY=
+OPENROUTER_API_KEY=
+TAVILY_API_KEY=
+NTFY_TOPIC=

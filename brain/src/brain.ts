@@ -1,0 +1,242 @@
+// FRIDAY's mind as one Durable Object: SQLite memory + an alarm she sets for herself.
+// No cron jobs — every wake-up is a decision she made (a check-in, a reminder, the nightly reflection),
+// timed around the routine she has learned.
+
+import { DurableObject } from 'cloudflare:workers';
+import type { AgentName, ChatResult, Env, HealthSample, OutboxItem, PhoneEvent } from './types';
+import { Store } from './store';
+import { routeTurn, runAgent, SPECIALISTS } from './agents';
+import { addChat, getProfile } from './memory';
+import { checkHealth, healthSummary, ingestHealth } from './health';
+import { computeRoutine, isLikelyAsleep, recordActivity, reflectionTime, wakeTime } from './routine';
+import { reflect } from './reflect';
+import type { ToolContext } from './tools';
+import { fmtLocal, nextLocalTime } from './time';
+
+/** Events that mean the user themself is active (notifications alone do not). */
+const USER_ACTIVE = new Set(['screen_on', 'unlock', 'app_open', 'user_present', 'typing', 'voice_command']);
+
+const MAX_EVENTS_PER_CALL = 500;
+const MAX_SAMPLES_PER_CALL = 5000;
+
+export class FridayBrain extends DurableObject<Env> {
+  private store: Store;
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    this.store = new Store(ctx.storage.sql);
+    ctx.blockConcurrencyWhile(async () => {
+      this.store.migrate();
+    });
+  }
+
+  private get tz() {
+    return this.env.TIMEZONE || 'Asia/Kolkata';
+  }
+
+  private toolCtx(now = Date.now()): ToolContext {
+    return {
+      store: this.store,
+      env: this.env,
+      now,
+      tz: this.tz,
+      schedule: (at, kind, agent, reason) => this.schedule(at, kind, agent, reason),
+    };
+  }
+
+  /* ------------------------------ scheduling ------------------------------ */
+
+  private schedule(at: number, kind: 'checkin' | 'reflect', agent: string, reason: string) {
+    const id = this.store.insert(
+      'INSERT INTO wakeups (at, kind, agent, reason, created_at) VALUES (?, ?, ?, ?, ?)',
+      Math.round(at),
+      kind,
+      agent,
+      reason,
+      Date.now(),
+    );
+    this.armAlarm().catch((e) => console.error('[alarm] arm failed', (e as Error).message));
+    return id;
+  }
+
+  private async armAlarm() {
+    const next = this.store.first<{ at: number }>("SELECT at FROM wakeups WHERE status = 'pending' ORDER BY at LIMIT 1");
+    if (!next) {
+      await this.ctx.storage.deleteAlarm();
+      return;
+    }
+    const target = Math.max(Number(next.at), Date.now() + 1_000);
+    const current = await this.ctx.storage.getAlarm();
+    if (current == null || Math.abs(current - target) > 1_000) await this.ctx.storage.setAlarm(target);
+  }
+
+  /** Make sure the nightly reflection is always on the calendar, timed to the learned bedtime. */
+  private ensureReflection(now: number) {
+    const has = this.store.first("SELECT id FROM wakeups WHERE status = 'pending' AND kind = 'reflect'");
+    if (has) return;
+    const routine = computeRoutine(this.store, this.tz, now);
+    this.schedule(nextLocalTime(reflectionTime(routine), this.tz, now), 'reflect', 'companion', 'nightly reflection');
+  }
+
+  /* ------------------------------ outbox ------------------------------ */
+
+  private async enqueue(title: string, body: string, priority: OutboxItem['priority'], agent: string) {
+    this.store.run(
+      'INSERT INTO outbox (ts, title, body, priority, agent) VALUES (?, ?, ?, ?, ?)',
+      Date.now(),
+      title,
+      body,
+      priority,
+      agent,
+    );
+    const topic = this.env.NTFY_TOPIC;
+    if (!topic) return;
+    const prio = { low: 2, normal: 3, high: 4, urgent: 5 }[priority];
+    await fetch('https://ntfy.sh/', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ topic, title, message: body, priority: prio, tags: ['robot'] }),
+    }).catch((e) => console.warn('[ntfy] push failed', (e as Error).message));
+  }
+
+  /* ------------------------------ RPC: called from the Worker ------------------------------ */
+
+  async chat(text: string, opts: { voice?: boolean } = {}): Promise<ChatResult> {
+    const now = Date.now();
+    const clean = text.trim().slice(0, 8_000);
+    if (!clean) return { reply: '', agent: 'companion', toolsUsed: [] };
+
+    recordActivity(this.store, now, this.tz, 'chat');
+    const agent = await routeTurn(this.env, clean);
+    const ctx = this.toolCtx(now);
+    const run = await runAgent({ agent, userText: clean, ctx, voice: opts.voice });
+    const reply = run.reply || '…';
+
+    addChat(this.store, 'user', clean, agent, now);
+    addChat(this.store, 'assistant', reply, agent, Date.now());
+    this.ensureReflection(now);
+    return { reply, agent, toolsUsed: run.toolsUsed };
+  }
+
+  async ingestEvents(events: PhoneEvent[]) {
+    const now = Date.now();
+    let stored = 0;
+    for (const e of (events ?? []).slice(0, MAX_EVENTS_PER_CALL)) {
+      if (!e || typeof e.type !== 'string' || !Number.isFinite(e.ts)) continue;
+      const ts = Math.min(Math.round(e.ts), now);
+      this.store.run('INSERT INTO events (type, ts, data) VALUES (?, ?, ?)', e.type.slice(0, 40), ts, JSON.stringify(e.data ?? {}).slice(0, 4_000));
+      const direction = typeof e.data?.direction === 'string' ? e.data.direction : '';
+      if (USER_ACTIVE.has(e.type) || (e.type === 'call' && (direction === 'outgoing' || direction === 'answered'))) {
+        recordActivity(this.store, ts, this.tz, 'phone');
+      }
+      stored++;
+    }
+    this.ensureReflection(now);
+    return { stored };
+  }
+
+  async ingestHealth(samples: HealthSample[]) {
+    const now = Date.now();
+    const list = (samples ?? []).slice(0, MAX_SAMPLES_PER_CALL);
+    const stored = ingestHealth(this.store, list);
+    const alerts = checkHealth(this.store, list, now, this.env.USER_NAME || 'Boss');
+    for (const a of alerts) {
+      await this.enqueue(a.title, a.body, a.priority, 'health');
+      this.store.run('INSERT INTO chat (role, content, agent, ts) VALUES (?, ?, ?, ?)', 'assistant', a.body, 'health', now);
+    }
+    this.ensureReflection(now);
+    return { stored, alerts: alerts.map((a) => ({ title: a.title, priority: a.priority })) };
+  }
+
+  async drainOutbox(): Promise<OutboxItem[]> {
+    const items = this.store.all<OutboxItem>(
+      'SELECT id, ts, title, body, priority, agent FROM outbox WHERE delivered = 0 ORDER BY ts LIMIT 50',
+    );
+    if (items.length) {
+      this.store.run(
+        `UPDATE outbox SET delivered = 1 WHERE id IN (${items.map(() => '?').join(',')})`,
+        ...items.map((i) => i.id),
+      );
+    }
+    return items;
+  }
+
+  async state() {
+    const now = Date.now();
+    return {
+      now: fmtLocal(now, this.tz),
+      profile: getProfile(this.store),
+      routine: computeRoutine(this.store, this.tz, now),
+      facts: this.store.all('SELECT id, text, kind, importance FROM facts WHERE active = 1 ORDER BY importance DESC, id DESC LIMIT 100'),
+      goals: this.store.all("SELECT * FROM goals WHERE status = 'active'"),
+      upcoming: this.store
+        .all<{ id: number; at: number; kind: string; agent: string; reason: string }>(
+          "SELECT id, at, kind, agent, reason FROM wakeups WHERE status = 'pending' ORDER BY at LIMIT 20",
+        )
+        .map((w) => ({ ...w, at: fmtLocal(w.at, this.tz) })),
+      health: healthSummary(this.store, now, 7),
+      lastReflection: this.store.getKV<number>('last_reflection', 0) || null,
+    };
+  }
+
+  async reflectNow() {
+    return reflect(this.toolCtx());
+  }
+
+  /* ------------------------------ alarm: FRIDAY wakes herself up ------------------------------ */
+
+  async alarm() {
+    const now = Date.now();
+    const due = this.store.all<{ id: number; at: number; kind: string; agent: string; reason: string; created_at: number }>(
+      "SELECT id, at, kind, agent, reason, created_at FROM wakeups WHERE status = 'pending' AND at <= ? ORDER BY at LIMIT 10",
+      now + 5_000,
+    );
+
+    for (const w of due) {
+      try {
+        if (w.kind === 'reflect') {
+          await reflect(this.toolCtx(now));
+          this.store.run("UPDATE wakeups SET status = 'done' WHERE id = ?", w.id);
+          continue;
+        }
+
+        // Don't wake the user for non-urgent things — push to after their usual wake-up.
+        const routine = computeRoutine(this.store, this.tz, now);
+        if (isLikelyAsleep(routine, now, this.tz)) {
+          const later = nextLocalTime(wakeTime(routine), this.tz, now) + 20 * 60_000;
+          this.store.run('UPDATE wakeups SET at = ? WHERE id = ?', later, w.id);
+          continue;
+        }
+
+        const agent = (w.agent in SPECIALISTS ? w.agent : 'companion') as AgentName;
+        const run = await runAgent({
+          agent,
+          userText: `(Internal: scheduled check-in is due. Reason: ${w.reason})`,
+          ctx: this.toolCtx(now),
+          historyTurns: 10,
+          extraSystem:
+            'SELF-INITIATED CHECK-IN. The user did not just message you; you scheduled this earlier. ' +
+            'Decide if reaching out now is genuinely useful given everything you know. ' +
+            'If not (already handled, no longer relevant), reply exactly [SKIP]. ' +
+            'Otherwise reply with ONLY the short, natural message to send them (as a friend would text), no preamble.',
+        });
+        const msg = run.reply.trim();
+        if (msg && !msg.includes('[SKIP]')) {
+          await this.enqueue('FRIDAY', msg, 'normal', agent);
+          this.store.run('INSERT INTO chat (role, content, agent, ts) VALUES (?, ?, ?, ?)', 'assistant', msg, agent, Date.now());
+          this.store.run("UPDATE wakeups SET status = 'done' WHERE id = ?", w.id);
+        } else {
+          this.store.run("UPDATE wakeups SET status = 'skipped' WHERE id = ?", w.id);
+        }
+      } catch (e) {
+        console.error('[alarm] wakeup failed', w.id, (e as Error).message);
+        // Likely a rate limit / outage: retry in 15 min, give up after 6h.
+        if (now - w.at < 6 * 3_600_000) this.store.run('UPDATE wakeups SET at = ? WHERE id = ?', now + 15 * 60_000, w.id);
+        else this.store.run("UPDATE wakeups SET status = 'failed' WHERE id = ?", w.id);
+      }
+    }
+
+    this.ensureReflection(Date.now());
+    await this.armAlarm();
+  }
+}
