@@ -61,10 +61,20 @@ export interface HealthSample {
 
 export type AgentName = 'companion' | 'coach' | 'teacher' | 'researcher' | 'health';
 
+export interface DeviceAction {
+  type: 'call' | 'open_app' | 'send_whatsapp' | 'go_quiet';
+  contact?: string;
+  app?: string;
+  message?: string;
+  mode?: 'phone' | 'whatsapp_voice' | 'whatsapp_video';
+  minutes?: number;
+}
+
 export interface ChatResult {
   reply: string;
   agent: AgentName;
   toolsUsed: string[];
+  actions?: DeviceAction[];
 }
 
 export interface OutboxItem {

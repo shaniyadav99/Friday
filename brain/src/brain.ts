@@ -3,10 +3,10 @@
 // timed around the routine she has learned.
 
 import { DurableObject } from 'cloudflare:workers';
-import type { AgentName, ChatResult, Env, HealthSample, OutboxItem, PhoneEvent } from './types';
+import type { AgentName, ChatResult, DeviceAction, Env, HealthSample, OutboxItem, PhoneEvent } from './types';
 import { Store } from './store';
 import { routeTurn, runAgent, SPECIALISTS } from './agents';
-import { addChat, getProfile } from './memory';
+import { addChat, addFact, getProfile } from './memory';
 import { checkHealth, healthSummary, ingestHealth } from './health';
 import { computeRoutine, isLikelyAsleep, recordActivity, reflectionTime, wakeTime } from './routine';
 import { reflect } from './reflect';
@@ -34,13 +34,14 @@ export class FridayBrain extends DurableObject<Env> {
     return this.env.TIMEZONE || 'Asia/Kolkata';
   }
 
-  private toolCtx(now = Date.now()): ToolContext {
+  private toolCtx(now = Date.now(), actions?: DeviceAction[]): ToolContext {
     return {
       store: this.store,
       env: this.env,
       now,
       tz: this.tz,
       schedule: (at, kind, agent, reason) => this.schedule(at, kind, agent, reason),
+      actions,
     };
   }
 
@@ -108,14 +109,26 @@ export class FridayBrain extends DurableObject<Env> {
 
     recordActivity(this.store, now, this.tz, 'chat');
     const agent = await routeTurn(this.env, clean);
-    const ctx = this.toolCtx(now);
+    const actions: DeviceAction[] = [];
+    const ctx = this.toolCtx(now, actions);
     const run = await runAgent({ agent, userText: clean, ctx, voice: opts.voice });
     const reply = run.reply || '…';
 
     addChat(this.store, 'user', clean, agent, now);
     addChat(this.store, 'assistant', reply, agent, Date.now());
     this.ensureReflection(now);
-    return { reply, agent, toolsUsed: run.toolsUsed };
+    return { reply, agent, toolsUsed: run.toolsUsed, ...(actions.length ? { actions } : {}) };
+  }
+
+  async importFacts(facts: { text: string; kind?: string; importance?: number }[]) {
+    const now = Date.now();
+    let stored = 0;
+    for (const f of (facts ?? []).slice(0, 500)) {
+      if (!f || typeof f.text !== 'string' || !f.text.trim()) continue;
+      const id = addFact(this.store, f.text, f.kind ?? 'fact', f.importance ?? 3, now);
+      if (id > 0) stored++;
+    }
+    return { stored };
   }
 
   async ingestEvents(events: PhoneEvent[]) {

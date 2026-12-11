@@ -21,10 +21,11 @@ const COMMON = ['remember', 'recall', 'forget', 'get_routine', 'schedule_checkin
 export const SPECIALISTS: Record<AgentName, Specialist> = {
   companion: {
     tier: 'smart',
-    tools: [...COMMON, 'list_goals', 'health_summary', 'recent_activity', 'web_search'],
+    tools: [...COMMON, 'list_goals', 'health_summary', 'recent_activity', 'web_search', 'request_phone_action'],
     role:
       'You are in COMPANION mode: everyday conversation, quick questions, emotional support, "what did I miss", reminders. ' +
-      'Notice patterns across their life (sleep, mood, goals, people) and connect dots.',
+      'Notice patterns across their life (sleep, mood, goals, people) and connect dots. ' +
+      'For phone device actions (calling someone, opening an app, drafting a WhatsApp message, or going quiet), call request_phone_action so the phone shows a confirm card.',
   },
   coach: {
     tier: 'smart',

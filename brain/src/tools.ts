@@ -1,7 +1,7 @@
 // Tools the agents can call. Each agent only sees the subset it needs (see agents.ts),
 // which keeps small free models accurate.
 
-import type { Env, ToolSchema } from './types';
+import type { DeviceAction, Env, ToolSchema } from './types';
 import type { Store } from './store';
 import { addFact, forgetFact, recall } from './memory';
 import { computeRoutine, describeRoutine } from './routine';
@@ -16,6 +16,8 @@ export interface ToolContext {
   tz: string;
   /** Inserts a wakeup and re-arms the Durable Object alarm. Returns wakeup id. */
   schedule: (at: number, kind: 'checkin' | 'reflect', agent: string, reason: string) => number;
+  /** Optional list of device actions requested during this turn for phone-side confirmation. */
+  actions?: DeviceAction[];
 }
 
 interface Tool {
@@ -296,6 +298,35 @@ export const TOOLS: Record<string, Tool> = {
       ['metric'],
     ),
     run: (a, { store, now }) => healthSeries(store, String(a.metric), now, Math.min(24 * 30, Number(a.hours ?? 24) || 24)),
+  },
+
+  /* ------------------------------ phone device actions ------------------------------ */
+  request_phone_action: {
+    schema: fn(
+      'request_phone_action',
+      'Ask the user phone to perform a local device action after showing a confirmation card (call, open app, draft WhatsApp message, or mute voice).',
+      {
+        type: { type: 'string', enum: ['call', 'open_app', 'send_whatsapp', 'go_quiet'] },
+        contact: str('Contact name or phone number (for call / send_whatsapp)'),
+        app: str('App name to open (for open_app)'),
+        message: str('Message draft text (for send_whatsapp)'),
+        mode: { type: 'string', enum: ['phone', 'whatsapp_voice', 'whatsapp_video'] },
+        minutes: num('Minutes to stay quiet (for go_quiet)'),
+      },
+      ['type'],
+    ),
+    run: (a, ctx) => {
+      const action: DeviceAction = {
+        type: String(a.type) as DeviceAction['type'],
+        ...(a.contact ? { contact: String(a.contact) } : {}),
+        ...(a.app ? { app: String(a.app) } : {}),
+        ...(a.message ? { message: String(a.message) } : {}),
+        ...(a.mode ? { mode: String(a.mode) as DeviceAction['mode'] } : {}),
+        ...(Number.isFinite(Number(a.minutes)) ? { minutes: Number(a.minutes) } : {}),
+      };
+      ctx.actions?.push(action);
+      return { queued: true, requiresUserConfirm: true, action };
+    },
   },
 };
 

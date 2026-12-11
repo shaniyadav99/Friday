@@ -251,4 +251,50 @@ describe('FridayBrain Worker + Durable Object integration', () => {
     expect(state.upcoming.some((u) => u.kind === 'checkin' && u.agent === 'teacher')).toBe(true);
     expect(state.lastReflection).not.toBeNull();
   });
+
+  it('POST /chat returns actions[] from request_phone_action and POST /facts imports facts', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
+      const reqBody = JSON.parse(String(init?.body ?? '{}')) as {
+        messages?: { role: string }[];
+        tools?: unknown[];
+      };
+      const hasTool = (reqBody.messages ?? []).some((m) => m.role === 'tool');
+      if (!reqBody.tools?.length) return llmReply('companion');
+      if (!hasTool) {
+        return llmReply(null, [
+          {
+            id: 'call_act_1',
+            type: 'function',
+            function: {
+              name: 'request_phone_action',
+              arguments: JSON.stringify({ type: 'call', contact: 'Mummy', mode: 'phone' }),
+            },
+          },
+        ]);
+      }
+      return llmReply('Tap Call to dial Mummy.');
+    });
+
+    const chatRes = await SELF.fetch('http://example.com/chat', {
+      method: 'POST',
+      headers: AUTH,
+      body: JSON.stringify({ text: 'Call Mummy' }),
+    });
+    expect(chatRes.status).toBe(200);
+    const chatJson = (await chatRes.json()) as { actions?: { type: string; contact?: string }[] };
+    expect(chatJson.actions).toEqual([{ type: 'call', contact: 'Mummy', mode: 'phone' }]);
+
+    const impRes = await SELF.fetch('http://example.com/facts', {
+      method: 'POST',
+      headers: AUTH,
+      body: JSON.stringify({
+        facts: [
+          { text: 'Mummy is Shani mother (+91999)', kind: 'person', importance: 4 },
+          { text: 'Shani prefers tea', kind: 'preference', importance: 3 },
+        ],
+      }),
+    });
+    expect(impRes.status).toBe(200);
+    expect(await impRes.json()).toEqual({ stored: 2 });
+  });
 });

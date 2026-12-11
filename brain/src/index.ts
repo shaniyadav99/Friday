@@ -61,6 +61,11 @@ export default {
           return json(await brain.state());
         case 'POST /reflect':
           return json(await brain.reflectNow());
+        case 'POST /facts': {
+          const b = await body<{ facts?: { text: string; kind?: string; importance?: number }[] }>(req);
+          if (!Array.isArray(b?.facts)) return json({ error: 'facts[] required' }, 400);
+          return json(await brain.importFacts(b.facts));
+        }
         default:
           return json({ error: 'not found' }, 404);
       }
