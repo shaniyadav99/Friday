@@ -1,0 +1,183 @@
+// SQLite inside the Durable Object. Single user, single mind.
+
+export type Row = Record<string, SqlStorageValue>;
+
+export class Store {
+  constructor(private sql: SqlStorage) {}
+
+  all<T = Row>(query: string, ...binds: unknown[]): T[] {
+    return this.sql.exec(query, ...(binds as SqlStorageValue[])).toArray() as unknown as T[];
+  }
+
+  first<T = Row>(query: string, ...binds: unknown[]): T | null {
+    return this.all<T>(query, ...binds)[0] ?? null;
+  }
+
+  run(query: string, ...binds: unknown[]) {
+    this.sql.exec(query, ...(binds as SqlStorageValue[]));
+  }
+
+  insert(query: string, ...binds: unknown[]): number {
+    const row = this.first<{ id: number }>(`${query} RETURNING id`, ...binds);
+    return Number(row?.id ?? 0);
+  }
+
+  getKV<T>(key: string, fallback: T): T {
+    const row = this.first<{ value: string }>('SELECT value FROM kv WHERE key = ?', key);
+    if (!row) return fallback;
+    try {
+      return JSON.parse(row.value) as T;
+    } catch {
+      return fallback;
+    }
+  }
+
+  setKV(key: string, value: unknown) {
+    this.run(
+      'INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+      key,
+      JSON.stringify(value),
+    );
+  }
+
+  migrate() {
+    const version = this.tableExists('kv') ? this.getKV<number>('schema_version', 0) : 0;
+    if (version >= 1) return;
+    this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+
+      -- conversation (final user/assistant text only)
+      CREATE TABLE IF NOT EXISTS chat (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        role TEXT NOT NULL,
+        content TEXT NOT NULL,
+        agent TEXT NOT NULL DEFAULT '',
+        ts INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_chat_ts ON chat (ts);
+
+      -- long-term facts about the user
+      CREATE TABLE IF NOT EXISTS facts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        text TEXT NOT NULL,
+        kind TEXT NOT NULL DEFAULT 'fact',      -- fact | preference | person | goal | health | routine
+        importance INTEGER NOT NULL DEFAULT 3,  -- 1..5
+        created_at INTEGER NOT NULL,
+        last_used_at INTEGER NOT NULL DEFAULT 0,
+        active INTEGER NOT NULL DEFAULT 1
+      );
+
+      -- daily summaries written by the nightly reflection
+      CREATE TABLE IF NOT EXISTS episodes (
+        day TEXT PRIMARY KEY,
+        summary TEXT NOT NULL,
+        ts INTEGER NOT NULL
+      );
+
+      -- raw phone events (pruned after 90 days)
+      CREATE TABLE IF NOT EXISTS events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        type TEXT NOT NULL,
+        ts INTEGER NOT NULL,
+        data TEXT NOT NULL DEFAULT '{}'
+      );
+      CREATE INDEX IF NOT EXISTS idx_events_ts ON events (ts);
+
+      -- routine learning, updated incrementally on every event (cheap to read)
+      CREATE TABLE IF NOT EXISTS activity_days (
+        day TEXT PRIMARY KEY,           -- logical day (starts 04:00 local)
+        first_ts INTEGER NOT NULL,
+        last_ts INTEGER NOT NULL,
+        n INTEGER NOT NULL DEFAULT 0,
+        dow INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS activity_hours (
+        kind TEXT NOT NULL,             -- phone | chat
+        dow INTEGER NOT NULL,
+        hour INTEGER NOT NULL,
+        n INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (kind, dow, hour)
+      );
+
+      -- wearable samples
+      CREATE TABLE IF NOT EXISTS health (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        metric TEXT NOT NULL,
+        ts INTEGER NOT NULL,
+        value REAL NOT NULL,
+        unit TEXT NOT NULL DEFAULT '',
+        source TEXT NOT NULL DEFAULT ''
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_health_unique ON health (metric, ts, source);
+
+      -- things FRIDAY decided to do later (self-scheduled; drives the DO alarm)
+      CREATE TABLE IF NOT EXISTS wakeups (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        at INTEGER NOT NULL,
+        kind TEXT NOT NULL DEFAULT 'checkin',  -- checkin | reflect
+        agent TEXT NOT NULL DEFAULT 'companion',
+        reason TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'pending', -- pending | done | skipped | cancelled
+        created_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_wakeups_due ON wakeups (status, at);
+
+      -- messages FRIDAY wants to tell the user (phone drains this / ntfy push)
+      CREATE TABLE IF NOT EXISTS outbox (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        ts INTEGER NOT NULL,
+        title TEXT NOT NULL,
+        body TEXT NOT NULL,
+        priority TEXT NOT NULL DEFAULT 'normal',
+        agent TEXT NOT NULL DEFAULT '',
+        delivered INTEGER NOT NULL DEFAULT 0
+      );
+
+      -- coach
+      CREATE TABLE IF NOT EXISTS goals (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        title TEXT NOT NULL,
+        why TEXT NOT NULL DEFAULT '',
+        target_date TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'active',  -- active | done | dropped
+        progress INTEGER NOT NULL DEFAULT 0,    -- 0..100
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS goal_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        goal_id INTEGER NOT NULL,
+        ts INTEGER NOT NULL,
+        note TEXT NOT NULL
+      );
+
+      -- teacher (spaced repetition)
+      CREATE TABLE IF NOT EXISTS topics (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        subject TEXT NOT NULL DEFAULT '',
+        level INTEGER NOT NULL DEFAULT 1,       -- 1 beginner .. 5 expert
+        notes TEXT NOT NULL DEFAULT '',
+        interval_days REAL NOT NULL DEFAULT 1,
+        ease REAL NOT NULL DEFAULT 2.5,
+        next_review INTEGER NOT NULL,
+        reviews INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL
+      );
+
+      -- researcher
+      CREATE TABLE IF NOT EXISTS notes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        ts INTEGER NOT NULL,
+        title TEXT NOT NULL,
+        body TEXT NOT NULL,
+        sources TEXT NOT NULL DEFAULT ''
+      );
+    `);
+    this.setKV('schema_version', 1);
+  }
+
+  private tableExists(name: string) {
+    return !!this.first("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?", name);
+  }
+}

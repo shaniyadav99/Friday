@@ -1,0 +1,305 @@
+// Tools the agents can call. Each agent only sees the subset it needs (see agents.ts),
+// which keeps small free models accurate.
+
+import type { Env, ToolSchema } from './types';
+import type { Store } from './store';
+import { addFact, forgetFact, recall } from './memory';
+import { computeRoutine, describeRoutine } from './routine';
+import { healthSeries, healthSummary, KNOWN_METRICS } from './health';
+import { readPage, webSearch } from './search';
+import { DAY, HOUR, fmtLocal, nextLocalTime } from './time';
+
+export interface ToolContext {
+  store: Store;
+  env: Env;
+  now: number;
+  tz: string;
+  /** Inserts a wakeup and re-arms the Durable Object alarm. Returns wakeup id. */
+  schedule: (at: number, kind: 'checkin' | 'reflect', agent: string, reason: string) => number;
+}
+
+interface Tool {
+  schema: ToolSchema;
+  run: (args: Record<string, unknown>, ctx: ToolContext) => Promise<unknown> | unknown;
+}
+
+const fn = (name: string, description: string, properties: Record<string, unknown>, required: string[] = []): ToolSchema => ({
+  type: 'function',
+  function: { name, description, parameters: { type: 'object', properties, required } },
+});
+
+const str = (description: string) => ({ type: 'string', description });
+const num = (description: string) => ({ type: 'number', description });
+
+export const TOOLS: Record<string, Tool> = {
+  /* ------------------------------ memory ------------------------------ */
+  remember: {
+    schema: fn(
+      'remember',
+      'Save a durable fact about the user (preference, person, goal, health info, routine, opinion). Call it whenever you learn something worth knowing next week.',
+      {
+        text: str('The fact, written in third person, e.g. "Shani prefers learning in the evening".'),
+        kind: { type: 'string', enum: ['fact', 'preference', 'person', 'goal', 'health', 'routine'] },
+        importance: num('1 (trivia) .. 5 (core to who they are)'),
+      },
+      ['text'],
+    ),
+    run: (a, { store, now }) => ({ id: addFact(store, String(a.text ?? ''), String(a.kind ?? 'fact'), Number(a.importance ?? 3), now) }),
+  },
+  forget: {
+    schema: fn('forget', 'Forget a saved fact by id (when the user says it is wrong or outdated).', { id: num('Fact id') }, ['id']),
+    run: (a, { store }) => {
+      forgetFact(store, Number(a.id));
+      return { ok: true };
+    },
+  },
+  recall: {
+    schema: fn('recall', 'Search long-term memory about the user.', { query: str('What to look for') }, ['query']),
+    run: (a, { store, now }) => recall(store, String(a.query ?? ''), 10, now).map((f) => ({ id: f.id, text: f.text, kind: f.kind })),
+  },
+
+  /* ------------------------------ routine / time ------------------------------ */
+  get_routine: {
+    schema: fn('get_routine', "Get the user's learned daily routine (wake/sleep, active hours) and current local time.", {}),
+    run: (_a, { store, tz, now }) => ({ now: fmtLocal(now, tz), routine: describeRoutine(computeRoutine(store, tz, now)) }),
+  },
+  schedule_checkin: {
+    schema: fn(
+      'schedule_checkin',
+      'Schedule yourself to proactively check on / remind / follow up with the user later. Use when the user asks for a reminder, or when a follow-up would genuinely help (e.g. ask how the interview went).',
+      {
+        reason: str('What to do or ask at that time, with enough context to act on it later.'),
+        in_minutes: num('Minutes from now (use this OR local_time).'),
+        local_time: str('Local time HH:MM (24h). Next occurrence is used.'),
+        agent: { type: 'string', enum: ['companion', 'coach', 'teacher', 'researcher', 'health'] },
+      },
+      ['reason'],
+    ),
+    run: (a, { now, tz, schedule }) => {
+      let at: number | null = null;
+      if (Number.isFinite(Number(a.in_minutes)) && Number(a.in_minutes) > 0) at = now + Number(a.in_minutes) * 60_000;
+      else if (typeof a.local_time === 'string' && /^\d{1,2}:\d{2}$/.test(a.local_time)) at = nextLocalTime(a.local_time, tz, now);
+      if (!at) return { ok: false, error: 'Give in_minutes or local_time (HH:MM).' };
+      const id = schedule(at, 'checkin', String(a.agent ?? 'companion'), String(a.reason ?? ''));
+      return { ok: true, id, at: fmtLocal(at, tz) };
+    },
+  },
+  list_checkins: {
+    schema: fn('list_checkins', 'List upcoming scheduled check-ins / reminders.', {}),
+    run: (_a, { store, tz }) =>
+      store
+        .all<{ id: number; at: number; agent: string; reason: string }>(
+          "SELECT id, at, agent, reason FROM wakeups WHERE status = 'pending' AND kind = 'checkin' ORDER BY at LIMIT 20",
+        )
+        .map((w) => ({ id: w.id, at: fmtLocal(w.at, tz), agent: w.agent, reason: w.reason })),
+  },
+  cancel_checkin: {
+    schema: fn('cancel_checkin', 'Cancel a scheduled check-in by id.', { id: num('Check-in id') }, ['id']),
+    run: (a, { store }) => {
+      store.run("UPDATE wakeups SET status = 'cancelled' WHERE id = ? AND status = 'pending'", Number(a.id));
+      return { ok: true };
+    },
+  },
+  recent_activity: {
+    schema: fn('recent_activity', 'What happened on the phone recently (notifications, calls, app usage counts).', {
+      hours: num('Look-back window in hours (default 6).'),
+    }),
+    run: (a, { store, now }) => {
+      const hours = Math.min(72, Number(a.hours ?? 6) || 6);
+      const counts = store.all<{ type: string; n: number }>(
+        'SELECT type, COUNT(*) AS n FROM events WHERE ts >= ? GROUP BY type ORDER BY n DESC',
+        now - hours * HOUR,
+      );
+      const latest = store
+        .all<{ type: string; ts: number; data: string }>(
+          "SELECT type, ts, data FROM events WHERE ts >= ? AND type IN ('notification','call') ORDER BY ts DESC LIMIT 15",
+          now - hours * HOUR,
+        )
+        .map((e) => ({ type: e.type, at: new Date(e.ts).toISOString(), data: JSON.parse(e.data) }));
+      return { hours, counts, latest };
+    },
+  },
+
+  /* ------------------------------ coach ------------------------------ */
+  set_goal: {
+    schema: fn(
+      'set_goal',
+      'Create a goal the user wants to achieve.',
+      { title: str('Goal'), why: str('Why it matters to them'), target_date: str('YYYY-MM-DD, optional') },
+      ['title'],
+    ),
+    run: (a, { store, now }) => ({
+      id: store.insert(
+        'INSERT INTO goals (title, why, target_date, created_at, updated_at) VALUES (?, ?, ?, ?, ?)',
+        String(a.title ?? ''),
+        String(a.why ?? ''),
+        String(a.target_date ?? ''),
+        now,
+        now,
+      ),
+    }),
+  },
+  update_goal: {
+    schema: fn(
+      'update_goal',
+      'Log progress on a goal, change its % or status.',
+      {
+        id: num('Goal id'),
+        progress: num('0..100'),
+        status: { type: 'string', enum: ['active', 'done', 'dropped'] },
+        note: str('What happened (logged with timestamp)'),
+      },
+      ['id'],
+    ),
+    run: (a, { store, now }) => {
+      const id = Number(a.id);
+      if (a.progress != null) store.run('UPDATE goals SET progress = ?, updated_at = ? WHERE id = ?', Math.max(0, Math.min(100, Number(a.progress))), now, id);
+      if (a.status) store.run('UPDATE goals SET status = ?, updated_at = ? WHERE id = ?', String(a.status), now, id);
+      if (a.note) store.run('INSERT INTO goal_logs (goal_id, ts, note) VALUES (?, ?, ?)', id, now, String(a.note));
+      return { ok: true };
+    },
+  },
+  list_goals: {
+    schema: fn('list_goals', "List the user's goals with progress and the latest log notes.", {
+      include_done: { type: 'boolean' },
+    }),
+    run: (a, { store }) => {
+      const goals = store.all<{ id: number; title: string; why: string; target_date: string; status: string; progress: number }>(
+        a.include_done ? 'SELECT * FROM goals ORDER BY id' : "SELECT * FROM goals WHERE status = 'active' ORDER BY id",
+      );
+      return goals.map((g) => ({
+        ...g,
+        recent: store
+          .all<{ ts: number; note: string }>('SELECT ts, note FROM goal_logs WHERE goal_id = ? ORDER BY ts DESC LIMIT 3', g.id)
+          .map((l) => l.note),
+      }));
+    },
+  },
+
+  /* ------------------------------ teacher ------------------------------ */
+  add_topic: {
+    schema: fn(
+      'add_topic',
+      'Add a topic the user is learning, for spaced-repetition review.',
+      { name: str('Topic, e.g. "Binary search on answer"'), subject: str('e.g. DSA, system design'), level: num('1..5 current level'), notes: str('Key points / where they struggle') },
+      ['name'],
+    ),
+    run: (a, { store, now }) => ({
+      id: store.insert(
+        'INSERT INTO topics (name, subject, level, notes, next_review, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+        String(a.name ?? ''),
+        String(a.subject ?? ''),
+        Number(a.level ?? 1),
+        String(a.notes ?? ''),
+        now + DAY,
+        now,
+      ),
+    }),
+  },
+  review_topic: {
+    schema: fn(
+      'review_topic',
+      'Record how well the user recalled a topic in a quiz (0 = blank, 3 = with effort, 5 = perfect). Schedules the next review (SM-2).',
+      { id: num('Topic id'), quality: num('0..5'), notes: str('What they got wrong, optional') },
+      ['id', 'quality'],
+    ),
+    run: (a, { store, now, tz }) => {
+      const t = store.first<{ interval_days: number; ease: number; reviews: number; notes: string }>(
+        'SELECT interval_days, ease, reviews, notes FROM topics WHERE id = ?',
+        Number(a.id),
+      );
+      if (!t) return { ok: false, error: 'No such topic' };
+      const q = Math.max(0, Math.min(5, Number(a.quality)));
+      let ease = Math.max(1.3, t.ease + (0.1 - (5 - q) * (0.08 + (5 - q) * 0.02)));
+      let interval = q < 3 ? 1 : t.reviews === 0 ? 1 : t.reviews === 1 ? 3 : Math.round(t.interval_days * ease);
+      if (q < 3) ease = Math.max(1.3, ease - 0.2);
+      const next = now + interval * DAY;
+      const notes = a.notes ? `${t.notes}\n[${new Date(now).toISOString().slice(0, 10)}] ${a.notes}`.trim() : t.notes;
+      store.run(
+        'UPDATE topics SET ease = ?, interval_days = ?, next_review = ?, reviews = reviews + 1, notes = ? WHERE id = ?',
+        ease,
+        interval,
+        next,
+        notes,
+        Number(a.id),
+      );
+      return { ok: true, next_review: fmtLocal(next, tz), interval_days: interval };
+    },
+  },
+  due_reviews: {
+    schema: fn('due_reviews', 'Topics due for review now, plus all topics being learned.', {}),
+    run: (_a, { store, now }) => ({
+      due: store.all('SELECT id, name, subject, level, notes FROM topics WHERE next_review <= ? ORDER BY next_review LIMIT 10', now),
+      all: store.all('SELECT id, name, subject, level FROM topics ORDER BY subject, name LIMIT 50'),
+    }),
+  },
+
+  /* ------------------------------ researcher ------------------------------ */
+  web_search: {
+    schema: fn('web_search', 'Search the live web. Use clear English queries.', { query: str('Search query') }, ['query']),
+    run: (a, { env }) => webSearch(env, String(a.query ?? '')),
+  },
+  read_page: {
+    schema: fn('read_page', 'Read the text of a web page (to go deeper than search snippets).', { url: str('http(s) URL') }, ['url']),
+    run: (a) => readPage(String(a.url ?? '')),
+  },
+  save_note: {
+    schema: fn(
+      'save_note',
+      'Save a research note / report for the user to read later.',
+      { title: str('Title'), body: str('Findings, in clear bullet points'), sources: str('Source URLs, comma separated') },
+      ['title', 'body'],
+    ),
+    run: (a, { store, now }) => ({
+      id: store.insert('INSERT INTO notes (ts, title, body, sources) VALUES (?, ?, ?, ?)', now, String(a.title), String(a.body), String(a.sources ?? '')),
+    }),
+  },
+  search_notes: {
+    schema: fn('search_notes', 'Search previously saved research notes.', { query: str('Keywords') }, ['query']),
+    run: (a, { store }) =>
+      store.all(
+        'SELECT id, ts, title, substr(body, 1, 600) AS body, sources FROM notes WHERE title LIKE ? OR body LIKE ? ORDER BY ts DESC LIMIT 5',
+        `%${String(a.query)}%`,
+        `%${String(a.query)}%`,
+      ),
+  },
+
+  /* ------------------------------ health ------------------------------ */
+  health_summary: {
+    schema: fn('health_summary', 'Summary of wearable health data (heart rate, sleep, steps, SpO2, HRV...).', {
+      days: num('Look-back window in days (default 7).'),
+    }),
+    run: (a, { store, now }) => healthSummary(store, now, Math.min(60, Number(a.days ?? 7) || 7)),
+  },
+  health_series: {
+    schema: fn(
+      'health_series',
+      'Raw time series of one health metric (downsampled).',
+      { metric: { type: 'string', enum: [...KNOWN_METRICS] }, hours: num('Look-back hours (default 24)') },
+      ['metric'],
+    ),
+    run: (a, { store, now }) => healthSeries(store, String(a.metric), now, Math.min(24 * 30, Number(a.hours ?? 24) || 24)),
+  },
+};
+
+export function toolSchemas(names: string[]): ToolSchema[] {
+  return names.filter((n) => TOOLS[n]).map((n) => TOOLS[n].schema);
+}
+
+export async function runTool(name: string, rawArgs: string, ctx: ToolContext): Promise<string> {
+  const tool = TOOLS[name];
+  if (!tool) return JSON.stringify({ error: `Unknown tool ${name}` });
+  let args: Record<string, unknown> = {};
+  try {
+    args = rawArgs ? (JSON.parse(rawArgs) as Record<string, unknown>) : {};
+  } catch {
+    return JSON.stringify({ error: 'Arguments were not valid JSON.' });
+  }
+  try {
+    const out = await tool.run(args, ctx);
+    const s = JSON.stringify(out ?? { ok: true });
+    return s.length > 14_000 ? `${s.slice(0, 14_000)}…(truncated)` : s;
+  } catch (e) {
+    return JSON.stringify({ error: (e as Error).message });
+  }
+}
