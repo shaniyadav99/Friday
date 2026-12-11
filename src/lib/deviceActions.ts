@@ -33,7 +33,8 @@ export async function executeBrainAction(
       return { ok: false, summary: 'Unknown action type.', result: { error: 'unknown_action' } };
   }
 
-  const result = await runTool(toolName, args, { db });
+  // The user tapped Confirm on the card — this is the only place outward actions really execute.
+  const result = await runTool(toolName, args, { db, confirmed: true });
   const ok = Boolean(
     result.called || result.opened || result.ok || result.muted || (!result.error && Object.keys(result).length > 0),
   );

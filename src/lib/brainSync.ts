@@ -21,6 +21,8 @@ import { getBrainConfig, loadSettings, type AppSettings } from './settings';
 import { speak } from './speech';
 
 const LAST_EVENT_TS_KEY = 'brain_last_event_ts';
+/** JSON { at, ok, eventsSent?, healthSent?, outbox?, error? } — read by Diagnostics. */
+export const LAST_SYNC_KEY = 'brain_last_sync';
 
 let syncInFlight: Promise<BrainSyncSummary> | null = null;
 let headlessDbPromise: Promise<SQLiteDatabase> | null = null;
@@ -163,8 +165,19 @@ export async function syncBrainNow(
       }
     }
 
+    await setSetting(
+      db,
+      LAST_SYNC_KEY,
+      JSON.stringify({ at: Date.now(), ok: true, eventsSent, healthSent, outbox: outboxItems.length }),
+    ).catch(() => {});
     return { eventsSent, healthSent, outboxItems };
-  })().finally(() => {
+  })()
+    .catch(async (e: unknown) => {
+      // Remember the failure so Settings → Diagnostics can show it.
+      await setSetting(db, LAST_SYNC_KEY, JSON.stringify({ at: Date.now(), ok: false, error: (e as Error)?.message ?? String(e) })).catch(() => {});
+      throw e;
+    })
+    .finally(() => {
     syncInFlight = null;
   });
 

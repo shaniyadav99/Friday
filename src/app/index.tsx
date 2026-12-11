@@ -7,6 +7,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useFocusEffect } from 'expo-router';
 import { OnboardingFlow } from '../components/OnboardingFlow';
 import { Card, FeedbackRow, Section, SmallButton, TextSheet } from '../components/MindCards';
+import { InterviewSheet } from '../components/Interview';
 import {
   answerBrainQuestion,
   closeLoop,
@@ -23,7 +24,8 @@ import { useTheme, type Theme } from '../lib/theme';
 
 export default function MindScreen() {
   const t = useTheme();
-  const { settings, reload } = useApp();
+  const { settings, reload, islandPendingReplies, islandBrainActions } = useApp();
+  const waitingConfirm = islandPendingReplies.length + islandBrainActions.length;
   const [mind, setMind] = useState<BrainMind | null>(null);
   const [configured, setConfigured] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -31,6 +33,7 @@ export default function MindScreen() {
   const [toast, setToast] = useState<string | null>(null);
   const [answering, setAnswering] = useState<MindQuestion | null>(null);
   const [editingPlaybook, setEditingPlaybook] = useState(false);
+  const [interviewOpen, setInterviewOpen] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -95,6 +98,15 @@ export default function MindScreen() {
           </Card>
         ) : null}
 
+        {waitingConfirm ? (
+          <Card t={t} accent>
+            <Text style={body}>
+              {waitingConfirm} message{waitingConfirm > 1 ? 's' : ''} ready — nothing is sent until you confirm.
+            </Text>
+            <SmallButton t={t} label="Review & confirm" primary onPress={() => router.push('/chat')} />
+          </Card>
+        ) : null}
+
         {configured === false ? (
           <Card t={t} accent>
             <Text style={[body, { fontWeight: '700' }]}>Connect FRIDAY's brain</Text>
@@ -108,7 +120,24 @@ export default function MindScreen() {
         {error ? (
           <Card t={t}>
             <Text style={[body, { color: t.danger }]}>Can't reach the brain: {error}</Text>
-            <SmallButton t={t} label="Retry" onPress={load} />
+            <View style={{ flexDirection: 'row' }}>
+              <SmallButton t={t} label="Retry" onPress={load} />
+              <SmallButton t={t} label="Diagnostics" onPress={() => router.push('/settings')} />
+            </View>
+          </Card>
+        ) : null}
+
+        {mind?.interview && mind.interview.status !== 'done' ? (
+          <Card t={t} accent>
+            <Text style={[body, { fontWeight: '700' }]}>
+              {mind.interview.status === 'not_started' ? 'Let FRIDAY get to know you' : 'Continue getting to know each other'}
+            </Text>
+            <Text style={[muted, { marginTop: 6 }]}>
+              {mind.interview.status === 'not_started'
+                ? '~15 minutes, 8 topics: goals, routine, people, learning, health, how to talk to you. The fastest way for her to understand you.'
+                : `Topic ${mind.interview.progress.index} of ${mind.interview.progress.total} · ${mind.interview.saved} things learned so far.`}
+            </Text>
+            <SmallButton t={t} label={mind.interview.status === 'not_started' ? 'Start' : 'Continue'} primary onPress={() => setInterviewOpen(true)} />
           </Card>
         ) : null}
 
@@ -279,6 +308,15 @@ export default function MindScreen() {
         <Text style={{ color: '#fff', fontWeight: '700', fontSize: 15 }}>Talk to FRIDAY</Text>
       </Pressable>
 
+      <InterviewSheet
+        t={t}
+        visible={interviewOpen}
+        speakQuestions={!!settings?.speakReplies}
+        onClose={() => {
+          setInterviewOpen(false);
+          load();
+        }}
+      />
       <TextSheet
         t={t}
         visible={!!answering}

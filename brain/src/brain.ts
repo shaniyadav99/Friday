@@ -12,6 +12,7 @@ import { computeRoutine, isLikelyAsleep, recordActivity, reflectionTime, wakeTim
 import { reflect } from './reflect';
 import { addObservation, processEvents, runRuleAction, type Effects } from './attention';
 import { buildMind } from './mind';
+import { interviewState, interviewStep, publicView } from './interview';
 import { labelObservation, modelStats } from './ml/learn';
 import { observePerson } from './ml/people';
 import { betterTime, expireReachouts, recordEngagement, recordReachout } from './ml/timing';
@@ -248,6 +249,15 @@ export class FridayBrain extends DurableObject<Env> {
       labelObservation(this.store, input.target_id, input.rating > 0, 1, 'feedback', now);
     }
     return applyFeedback(this.store, this.env, input, now);
+  }
+
+  async interview(action: string, text = '') {
+    recordEngagement(this.store, Date.now());
+    return interviewStep(this.store, this.env, action, text);
+  }
+
+  async interviewStatus() {
+    return publicView(interviewState(this.store));
   }
 
   async playbook() {

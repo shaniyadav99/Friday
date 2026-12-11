@@ -66,6 +66,16 @@ export default {
           if (!Array.isArray(b?.facts)) return json({ error: 'facts[] required' }, 400);
           return json(await brain.importFacts(b.facts));
         }
+        case 'GET /interview':
+          return json(await brain.interviewStatus());
+        case 'POST /interview': {
+          const b = await body<{ action?: string; text?: string }>(req);
+          const action = String(b?.action ?? '');
+          if (!['start', 'answer', 'skip', 'pause', 'restart'].includes(action)) {
+            return json({ error: 'action must be start | answer | skip | pause | restart' }, 400);
+          }
+          return json(await brain.interview(action, typeof b?.text === 'string' ? b.text : ''));
+        }
         case 'GET /mind':
           return json(await brain.mind());
         case 'POST /feedback': {

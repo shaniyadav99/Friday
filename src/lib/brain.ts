@@ -343,6 +343,7 @@ export type MindRule = { id: number; text: string; fired: number };
 
 export type BrainMind = {
   greeting: string;
+  interview?: { status: 'not_started' | 'in_progress' | 'paused' | 'done'; topic: string; progress: { index: number; total: number }; saved: number };
   now: string;
   status: 'idle' | 'working';
   working: { id: number; agent: string; what: string }[];
@@ -411,4 +412,26 @@ export async function savePlaybook(playbook: string): Promise<{ playbook: string
 
 export async function deleteRule(id: number): Promise<{ ok: boolean }> {
   return requestJson(`/rules/${id}`, { method: 'DELETE', timeoutMs: 10_000, retries: 0 });
+}
+
+/* ------------------------------ onboarding interview ------------------------------ */
+
+export type InterviewView = {
+  status: 'not_started' | 'in_progress' | 'paused' | 'done';
+  topic: string;
+  progress: { index: number; total: number };
+  question: string;
+  saved: number;
+  reply?: string;
+};
+
+export async function getInterview(): Promise<InterviewView> {
+  return requestJson('/interview', { method: 'GET', timeoutMs: 10_000, retries: 1 });
+}
+
+export async function interviewAction(
+  action: 'start' | 'answer' | 'skip' | 'pause' | 'restart',
+  text = '',
+): Promise<InterviewView> {
+  return requestJson('/interview', { method: 'POST', body: { action, text }, timeoutMs: 45_000, retries: 0 });
 }

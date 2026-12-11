@@ -103,9 +103,10 @@ working it feels like a chat app. They want a colleague they can train, who then
 
 ### Still to build
 
-- [ ] F0. Make the installed app work on device + **Diagnostics** screen (brain reachable, last sync, last outbox poll, permissions, queue size). Ask Shani for the exact failure / `adb logcat`.
+- [x] F0a. **Diagnostics** (Settings → 🩺 Diagnostics, `src/components/Diagnostics.tsx`): native build, onboarding, brain reachable + latency, token errors, last sync result (`brain_last_sync`), offline queue, background service, battery optimisation, every permission, Health Connect — each with a Fix button and "Share report". *(written)*
+- [ ] F0. Make the installed app work on device. Open Diagnostics first and use its report; plus `adb logcat`.
 - [ ] F6b. 👍/👎/Correct on assistant replies in the Chat/HUD screen (`chatWithBrain` now returns `messageId`; use `sendFeedback({target_type: 'chat', target_id})`).
-- [ ] F3e (rest). Onboarding **interview** (~15 min, voice or text, pausable) seeding goals, people, routine, playbook, rules.
+- [x] F3e. Onboarding **interview** (`brain/src/interview.ts`, `GET/POST /interview`, `src/components/Interview.tsx`, Mind card): 8 topics, ≤2 follow-ups each, pause/skip/resume, saves facts / goals / people (never-miss → rule) / playbook / explicit rules, writes the first profile summary. Text or keyboard-mic; questions spoken if voice replies are on. Tests: `brain/test/interview.test.ts`. *(written)*
 - [ ] F4. Autonomy policy table (internal = do, outward = ask_first, payments = never) + `activity_log` for every autonomous action.
 - [ ] F5. Task engine (`tasks` table, chained alarms or Workflows): research, quiz prep, day plan, draft replies — results into Mind.
 - [ ] F7 (rest). Evening review conversation at a learned free time.
@@ -156,7 +157,7 @@ Code: `brain/src/ml/` (plain TypeScript, no libraries, weights stored in the Dur
 
 ## Phase C — Fix mistakes found in the review of the phone app
 
-- [ ] C1. **Auto-send:** `send_whatsapp_message` auto-taps Send through Accessibility and the prompt forces it ("ALWAYS call… do NOT say it is restricted"). Make it confirm-first (preview + Send button / spoken "send it?"). Same for `send_reply`.
+- [x] C1. *(written)* Local tools `send_whatsapp_message` / `send_reply` now only queue confirm cards unless `ctx.confirmed` (set only by `deviceActions.ts` after the user taps Confirm); prompt + spoken confirmations updated; cards created by headless wake are parked (`src/lib/pendingCards.ts`) and restored when the app opens; Mind shows "N messages ready — nothing is sent until you confirm". Old note: **Auto-send:** `send_whatsapp_message` auto-taps Send through Accessibility and the prompt forces it ("ALWAYS call… do NOT say it is restricted"). Make it confirm-first (preview + Send button / spoken "send it?"). Same for `send_reply`.
 - [ ] C2. **Fake wake word:** `FridayForegroundService` uploads every speech burst > ~0.65 s to Groq Whisper, then regex-checks for "friday". Privacy leak + burns the 2,000/day quota + battery. Replace with an **on-device wake-word engine** (openWakeWord ONNX, Vosk keyword spotting, or Porcupine free tier); only stream to cloud after the wake word.
 - [ ] C3. **Voiceprint gate is meaningless:** `matchPct < 8` rejects almost nothing. Measure real scores and set a proper threshold, or remove the feature.
 - [ ] C4. **Hard-coded Hindi strings** in `src/ai/assistant.ts` (`instantConfirmationForTool`, `tryInstantLocalCommand`). Move to a language setting (English / Hindi / Hinglish) with string tables.

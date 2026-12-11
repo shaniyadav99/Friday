@@ -6,6 +6,7 @@ import { getPlaybook, learningStats, listRules, openLoops, openQuestions } from 
 import { computeRoutine } from './routine';
 import { fmtLocal, localParts } from './time';
 import { modelStats } from './ml/learn';
+import { interviewState, publicView } from './interview';
 
 const clean = (reason: string) => reason.replace(/^\[(proactive|timed)\]\s*/g, '').replace(/^\[(proactive|timed)\]\s*/g, '');
 
@@ -26,6 +27,7 @@ export function buildMind(store: Store, tz: string, userName: string, now = Date
 
   return {
     greeting: `${greeting}, ${userName}`,
+    interview: publicView(interviewState(store)),
     now: fmtLocal(now, tz),
     status: working.length ? 'working' : 'idle',
     working,
