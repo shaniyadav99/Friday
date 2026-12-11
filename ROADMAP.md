@@ -1,0 +1,121 @@
+# FRIDAY — Roadmap & handoff
+
+Read this file top to bottom before starting work. It lists everything not built yet, known risks in
+existing code, and improvements — in priority order. Work phase by phase; tick items (`[x]`) as you finish
+and commit this file with the work.
+
+**Vision:** FRIDAY is not a notification announcer. She is an always-on personal intelligence — coach,
+teacher, researcher, health monitor and companion — that learns Shani's routine by herself, adapts to it,
+and acts proactively. Built only on free LLMs / free tiers.
+
+**Architecture:**
+```
+Phone (Expo app, Android)  = sensors + hands + voice
+   │  POST /events  /health  /chat     GET /outbox
+   ▼
+brain/ (Cloudflare Worker + Durable Object "FridayBrain")  = the mind
+   memory · routine learning · 5 specialists · self-set alarms · nightly reflection · health checks
+```
+
+---
+
+## Rules (always)
+
+- Personal project. Commits as `yshani477@gmail.com`. Nothing work-related.
+- Never commit API keys / tokens. Phone keeps secrets in SecureStore; brain uses `wrangler secret put`.
+- Every `package-lock.json` must reference only `https://registry.npmjs.org/`.
+- Phone app: install with `npx expo install <pkg>`; never hand-edit `android/` (generated). Read `AGENTS.md`.
+- Never auto-send messages on the user's behalf without an explicit confirm tap (WhatsApp ToS + wrong-person risk).
+- Teacher mode for DSA/coding practice: approach + hints only, never full solution unless asked.
+- Health: never diagnose; urgent readings → advise medical help.
+- Before declaring done: phone `npx tsc --noEmit` + `npx expo lint`; brain `npm run check`.
+
+---
+
+## Phase A — Get the brain running  (do first)
+
+Setup steps: `brain/SETUP.md`. The brain code was written **without ever compiling or running it**.
+
+- [ ] A1. `cd brain && npm install && npm run check` — fix all TypeScript errors.
+- [ ] A2. Deploy + secrets (SETUP.md steps 8–10). Smoke-test every route with the curl commands in SETUP.md step 11.
+- [ ] A3. Verify these risky spots against real behaviour, fix if wrong:
+  - [ ] Gemini OpenAI-compatible endpoint accepts our tool-call messages (`role: "tool"`, `tool_call_id`, assistant `content: null` with `tool_calls`). If not, adapt `llm.ts` per provider.
+  - [ ] `response_format: {type: "json_object"}` works on Gemini compat + Groq `gpt-oss-120b` (used by reflection).
+  - [ ] Durable Object alarm fires for a 2-minute reminder and arrives on ntfy.
+  - [ ] Free-plan CPU limit (10 ms) is not hit on `/chat`, `/state`, `/reflect`. Check `npm run logs`.
+  - [ ] `tzOffsetMs` / `nextLocalTime` give correct UTC for `Asia/Kolkata`.
+  - [ ] `isLikelyAsleep` + check-in postponement behave (schedule a check-in at 03:00 → should move to after wake time).
+  - [ ] Router keywords don't misroute common messages (e.g. "remind me before I sleep" → health is acceptable but check).
+  - [ ] Model names in `wrangler.jsonc` still exist on Groq / Gemini / OpenRouter.
+- [ ] A4. Tests with `vitest` + `@cloudflare/vitest-pool-workers`:
+  - pure units: `time.ts`, `routine.ts` (synthetic events → expected wake/sleep), `health.ts` rules + baseline, SM-2 in `review_topic`, `parseJsonLoose`, `authorized()`.
+  - integration: Durable Object chat → fact saved; schedule_checkin → alarm set; `/health` low SpO2 → outbox item.
+  - mock `fetch` for LLM calls.
+- [ ] A5. Evals: `brain/evals/*.json` — ~10 golden prompts per specialist with expected tool calls / properties; a script that runs them against the deployed brain and prints pass rate. Re-run after every prompt or model change.
+
+---
+
+## Phase B — Connect the phone app to the brain
+
+- [ ] B1. **Settings → Brain section:** brain URL + FRIDAY_TOKEN (SecureStore), "Test connection" (GET `/state`).
+- [ ] B2. `src/lib/brain.ts` client: `chat`, `postEvents`, `postHealth`, `drainOutbox`, `getState`; timeouts, retry, offline queue (SQLite table `brain_queue`).
+- [ ] B3. **Chat tab → brain `/chat`** when configured. Keep the local tool loop only for **device actions** (call, open app, WhatsApp, screen control) — see B8. Offline fallback: existing local Groq/Gemini path.
+- [ ] B4. **Phone events uploader** (batched every ~15 min via WorkManager / foreground service, plus on app open):
+  - `notification` from `FridayNotificationListener` (app, title, short text)
+  - `call` from `CallStateReceiver` (`direction`, name)
+  - `screen_on` / `unlock` (`ACTION_SCREEN_ON`, `ACTION_USER_PRESENT` receiver registered in the foreground service)
+  - `app_open` via `UsageStatsManager` (needs `PACKAGE_USAGE_STATS` special permission + settings deep link)
+  - Exclude payment/banking apps (reuse existing exclusion list).
+- [ ] B5. **Wristband via Health Connect:**
+  - Find a Health Connect library compatible with Expo SDK 58 (check docs first — e.g. `react-native-health-connect` + its Expo config plugin) or add Kotlin code to `modules/friday-notifications`.
+  - Permissions: HeartRate, RestingHeartRate, HeartRateVariabilityRmssd, OxygenSaturation, Steps, SleepSession, BodyTemperature, RespiratoryRate, Weight; plus `READ_HEALTH_DATA_IN_BACKGROUND` (Android 14+) for background sync.
+  - Incremental sync with Health Connect changes tokens; map records → brain metrics (see SETUP.md "Health metrics"); `sleep_session` value = minutes asleep, ts = end time.
+  - Onboarding step explaining: band app → enable Health Connect sync.
+- [ ] B6. **Outbox → phone:** poll `/outbox` on foreground + in the background worker; show a local notification; speak it if voice is on and not in quiet hours. Later replace ntfy with FCM push (Expo push or direct FCM) so the app wakes instantly.
+- [ ] B7. **Voice:** keep STT on the phone (Groq Whisper), send transcript to `/chat` with `voice: true`, speak the reply.
+- [ ] B8. **Brain-requested device actions:** brain returns `actions[]` (e.g. `{type: "call", contact}`), phone shows a confirm card, executes locally, reports the result back to `/events`.
+- [ ] B9. **One-time migration:** upload phone SQLite memories + people notebook to brain facts; then the brain is the single source of memory.
+
+---
+
+## Phase C — Fix mistakes found in the review of the phone app
+
+- [ ] C1. **Auto-send:** `send_whatsapp_message` auto-taps Send through Accessibility and the prompt forces it ("ALWAYS call… do NOT say it is restricted"). Make it confirm-first (preview + Send button / spoken "send it?"). Same for `send_reply`.
+- [ ] C2. **Fake wake word:** `FridayForegroundService` uploads every speech burst > ~0.65 s to Groq Whisper, then regex-checks for "friday". Privacy leak + burns the 2,000/day quota + battery. Replace with an **on-device wake-word engine** (openWakeWord ONNX, Vosk keyword spotting, or Porcupine free tier); only stream to cloud after the wake word.
+- [ ] C3. **Voiceprint gate is meaningless:** `matchPct < 8` rejects almost nothing. Measure real scores and set a proper threshold, or remove the feature.
+- [ ] C4. **Hard-coded Hindi strings** in `src/ai/assistant.ts` (`instantConfirmationForTool`, `tryInstantLocalCommand`). Move to a language setting (English / Hindi / Hinglish) with string tables.
+- [ ] C5. **24 tools on an 8B model** in one prompt (`src/ai/tools.ts`, default `llama-3.1-8b-instant`). After B3, the phone only keeps device-action tools; reasoning lives in the brain.
+- [ ] C6. **Unbounded memory in prompt:** `getMemories` loads every memory into every request. Resolved by B9 (brain retrieval); until then add a limit.
+- [ ] C7. **Privacy:** other people's messages, call logs and screen text go to free LLM tiers that may train on data. Add a setting: "send message contents to AI" on/off; summarise locally where possible; keep the Settings privacy note accurate.
+- [ ] C8. **Permissions surface:** `QUERY_ALL_PACKAGES`, `SYSTEM_ALERT_WINDOW`, Accessibility, call log — fine for sideloading, but document why each is needed and make each feature optional/off by default.
+- [ ] C9. **Code health:** split `PhoneHelper.kt` (813 lines) by concern (contacts, calls, WhatsApp, audio); `src/app/settings.tsx` (616) and `src/app/index.tsx` (568) into components.
+- [ ] C10. **Phase 2 was never device-tested.** Run the device test checklist in CLAUDE.md "Next steps" and fix what breaks.
+- [ ] C11. **Docs out of date:** CLAUDE.md says Gemini-only / schema v2 (actual: Groq + Gemini, schema v4); README phase table. Update both.
+- [ ] C12. Smaller commits from now on (one feature per commit).
+
+---
+
+## Phase D — Make the brain smarter
+
+- [ ] D1. **Semantic memory:** Workers AI embeddings (multilingual model, e.g. `@cf/baai/bge-m3`) + Vectorize index for facts, episodes and research notes. Keep keyword scoring as fallback. Check free-tier limits.
+- [ ] D2. **Sentinel agent (monitor everything):** user-defined "watches" (RSS/news topics, GitHub repos/issues, job posts, prices, websites). FRIDAY schedules her own polling per watch, scores importance against the user's goals, interrupts only for high-importance items, batches the rest into a digest at a learned free time.
+- [ ] D3. **Long research jobs:** Cloudflare Workflows (or chained alarms) for multi-step research that takes minutes: plan → search → read 5–10 sources → cross-check → report saved as a note → ntfy/outbox link.
+- [ ] D4. **Teacher curriculum import:** read markdown from Shani's `frontend-interview-prep` and `frontend-system-design` repos (GitHub API) → topics with levels; daily quiz at a learned free slot; weak-topic focus from `review_topic` history.
+- [ ] D5. **Coach depth:** goal → milestones → weekly tasks table; habit streaks; weekly review she schedules herself (Sunday evening if routine shows free time); honest progress reports.
+- [ ] D6. **Mood & energy model:** infer from chat tone + sleep + HRV + activity; ask a one-line check-in when uncertain; adapt tone and workload suggestions.
+- [ ] D7. **Calendar (optional):** Google Calendar read access → routine + check-in timing know about meetings/exams.
+- [ ] D8. **Free-tier guard:** per-provider daily counters in KV; pick model by remaining quota; degrade gracefully (shorter prompts, skip optional check-ins) instead of failing.
+- [ ] D9. **Private tier:** optional local model (Ollama on a home machine or Oracle free VM reached via Tailscale/Cloudflare Tunnel) for message contents and health data.
+- [ ] D10. **Dashboard:** small Cloudflare Pages site (same token) to view/edit profile, facts, goals, topics, upcoming check-ins, notes, health charts; delete anything.
+- [ ] D11. **Data control:** `GET /export` (all data as JSON), `POST /forget-everything`; token rotation; simple rate limiting.
+- [ ] D12. **Observability:** log provider, model, latency, tokens per call; `/state` shows today's usage.
+- [ ] D13. **Reflection quality:** weekly "deep reflection" over the last 7 episodes to update long-term profile and spot trends (sleep debt, slipping goals).
+
+---
+
+## Phase E — Later
+
+- [ ] Release APK signing, app icon/name branding.
+- [ ] Battery audit of the foreground service + background sync.
+- [ ] Per-contact rules (ignore / notify / suggest reply / opt-in auto-reply with confirm).
+- [ ] Multiple voices / better Hindi TTS.

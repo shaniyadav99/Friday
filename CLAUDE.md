@@ -13,7 +13,7 @@ Personal AI assistant for Android, inspired by Tony Stark's FRIDAY. Owner: Shani
 
 ## Brain (`brain/`) — Cloudflare Worker, separate npm project
 - Always-on mind: Durable Object `FridayBrain` (SQLite + self-set alarms, no crons), free LLM router (Groq → Gemini → OpenRouter), 5 specialists (companion, coach, teacher, researcher, health), routine learning, nightly reflection, wearable health checks.
-- Written without compiling (company machine, no installs allowed). Setup + first type-check: `brain/SETUP.md`.
+- Written without compiling (company machine, no installs allowed). Setup + first type-check: `brain/SETUP.md`. All pending work + review fixes: `ROADMAP.md`.
 - Phone app not yet wired to it (next: post `/events` + Health Connect samples to `/health`, drain `/outbox`).
 - Root `tsconfig.json` excludes `brain/`.
 
