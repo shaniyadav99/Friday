@@ -21,6 +21,7 @@ import { askFriday, askFridayFromAudio } from '../ai/assistant';
 import { runProactiveBriefing } from '../ai/briefing';
 import type { PendingReplyAction } from '../ai/tools';
 import { OnboardingFlow } from '../components/OnboardingFlow';
+import { FeedbackRow } from '../components/MindCards';
 import { SiriOrb } from '../components/SiriOrb';
 import { useApp } from '../lib/AppContext';
 import { getRecentMessages } from '../lib/db';
@@ -65,6 +66,8 @@ export default function AssistantHudScreen() {
   } = useApp();
 
   const [latestReply, setLatestReply] = useState<string>('');
+  const [latestMessageId, setLatestMessageId] = useState<number | null>(null);
+  const [feedbackToast, setFeedbackToast] = useState<string | null>(null);
   const [replyError, setReplyError] = useState<string>('');
   const [replyCards, setReplyCards] = useState<ReplyCard[]>([]);
   const [actionCards, setActionCards] = useState<ActionCard[]>([]);
@@ -200,6 +203,8 @@ export default function AssistantHudScreen() {
         });
         if (!res.ignored && res.text) {
           setLatestReply(res.text);
+          setLatestMessageId(res.messageId ?? null);
+          setFeedbackToast(null);
         }
         await refreshPhoneState();
         if (res.pendingReplies.length > 0) {
@@ -259,6 +264,7 @@ export default function AssistantHudScreen() {
     stopSpeaking();
     setInput('');
     setReplyError('');
+    setFeedbackToast(null);
     setBusy(true);
     setAssistantPhase('thinking');
     const controller = new AbortController();
@@ -267,6 +273,7 @@ export default function AssistantHudScreen() {
     try {
       const res = await askFriday({ db, creds, settings, userText: text, signal: controller.signal });
       setLatestReply(res.text);
+      setLatestMessageId(res.messageId ?? null);
       await refreshPhoneState();
       if (res.pendingReplies.length > 0) {
         setReplyCards((prev) => [
@@ -454,9 +461,22 @@ export default function AssistantHudScreen() {
               <Text style={s.errorText}>{replyError}</Text>
             </View>
           ) : latestReply ? (
-            <Pressable onLongPress={() => speak(latestReply)} style={s.responseCard}>
-              <Text style={s.responseText}>{latestReply}</Text>
-            </Pressable>
+            <View style={s.responseCard}>
+              <Pressable onLongPress={() => speak(latestReply)}>
+                <Text style={s.responseText}>{latestReply}</Text>
+              </Pressable>
+              {latestMessageId != null ? (
+                <View style={{ marginTop: 8, alignItems: 'center' }}>
+                  <FeedbackRow
+                    t={t}
+                    target="chat"
+                    id={latestMessageId}
+                    onDone={(applied) => setFeedbackToast(applied)}
+                  />
+                  {feedbackToast ? <Text style={[s.thinkingText, { marginTop: 6, fontSize: 12 }]}>{feedbackToast}</Text> : null}
+                </View>
+              ) : null}
+            </View>
           ) : (
             <View style={s.chips}>
               {QUICK_COMMANDS.map((p) => (

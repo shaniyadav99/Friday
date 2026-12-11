@@ -131,7 +131,7 @@ async function runChecks(db: SQLiteDatabase, settings: AppSettings | null): Prom
     name: 'FRIDAY background service',
     level: bg ? 'ok' : settings?.backgroundEnabled ? 'fail' : 'warn',
     detail: bg ? 'Running.' : settings?.backgroundEnabled ? 'Enabled but not running.' : 'Off (wake word + live sync need it).',
-    fix: !bg ? { label: 'Start', run: () => native.startBackgroundService() } : undefined,
+    fix: !bg ? { label: 'Start', run: () => { native.startBackgroundService(); } } : undefined,
   });
   const battery = native.isIgnoringBatteryOptimizations();
   add({

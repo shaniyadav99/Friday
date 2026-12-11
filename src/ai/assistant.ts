@@ -169,6 +169,7 @@ export type AskResult = {
   toolsUsed: string[];
   pendingReplies: PendingReplyAction[];
   actions?: BrainDeviceAction[];
+  messageId?: number;
   ignored?: boolean;
   askTask?: boolean;
 };
@@ -309,6 +310,7 @@ export async function askFriday(opts: {
           toolsUsed: brainRes.toolsUsed,
           pendingReplies: [],
           actions: brainRes.actions,
+          messageId: brainRes.messageId,
         };
       } catch (e) {
         if (e instanceof BrainError && e.status && e.status >= 400 && e.status < 500) {
@@ -425,6 +427,7 @@ export async function askFridayFromAudio(opts: {
               toolsUsed: brainRes.toolsUsed,
               pendingReplies: [],
               actions: brainRes.actions,
+              messageId: brainRes.messageId,
             };
           } catch (brainErr) {
             if (brainErr instanceof BrainError && brainErr.status && brainErr.status >= 400 && brainErr.status < 500) {

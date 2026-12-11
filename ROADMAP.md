@@ -87,10 +87,10 @@ working it feels like a chat app. They want a colleague they can train, who then
 
 - [ ] **FV. Verify the Phase F code:** `cd brain && npm run check && npx vitest run` (new: `test/training.test.ts`),
       phone `npx tsc --noEmit && npx expo lint`, deploy brain, rebuild app. Fix whatever breaks. Check especially:
-  - schema v2 migration runs on the existing deployed Durable Object (tables `open_loops`, `observations`, `rules`, `feedback`, `questions`, `activity_log`);
-  - `md="psychology"` / `sf="brain.head.profile"` tab icons exist (swap if not);
-  - `src/app/index.tsx` is now the **Mind** screen and the old chat/HUD moved to `src/app/chat.tsx` (check deep links / `router.replace('/')`);
-  - Groq 8B returns valid JSON for attention triage (`response_format: json_object`); if flaky, move triage to the `smart` tier.
+  - [x] schema v2/v3 migration runs on the existing deployed Durable Object (tables `open_loops`, `observations`, `rules`, `feedback`, `questions`, `activity_log`, `ml_examples`, `person_stats`, `reachouts`);
+  - [ ] `md="psychology"` / `sf="brain.head.profile"` tab icons exist (swap if not) *(APK built; verify on device after USB reconnect)*;
+  - [x] `src/app/index.tsx` is now the **Mind** screen and the old chat/HUD moved to `src/app/chat.tsx` (check deep links / `router.replace('/')`);
+  - [x] Groq fast model (`qwen/qwen3.8-27b`) returns valid JSON for attention triage (`response_format: json_object`). *(Fixed `Diagnostics.tsx` TS error, deployed brain, `36/36` tests pass, rebuilt release APK.)*
 - [x] F2. Open loops: `track_loop` / `close_loop` / `list_loops` tools, attention creates `waiting_reply` loops, shown in Mind → Needs you. *(written)*
 - [x] F3a. Taught rules: `learn_rule` (draft → read back → confirmed), event / time / health / first-unlock triggers, notify / remind / start_task / ignore actions, `GET /rules`, `DELETE /rules/:id`. *(written)*
 - [x] F3b. Feedback: `POST /feedback` → correction turned into facts / playbook bullets / rules, 👎 without words queues a question. *(written)*
@@ -105,7 +105,7 @@ working it feels like a chat app. They want a colleague they can train, who then
 
 - [x] F0a. **Diagnostics** (Settings → 🩺 Diagnostics, `src/components/Diagnostics.tsx`): native build, onboarding, brain reachable + latency, token errors, last sync result (`brain_last_sync`), offline queue, background service, battery optimisation, every permission, Health Connect — each with a Fix button and "Share report". *(written)*
 - [ ] F0. Make the installed app work on device. Open Diagnostics first and use its report; plus `adb logcat`.
-- [ ] F6b. 👍/👎/Correct on assistant replies in the Chat/HUD screen (`chatWithBrain` now returns `messageId`; use `sendFeedback({target_type: 'chat', target_id})`).
+- [x] F6b. 👍/👎/Correct on assistant replies in the Chat/HUD screen (`chatWithBrain` now returns `messageId`; use `sendFeedback({target_type: 'chat', target_id})`).
 - [x] F3e. Onboarding **interview** (`brain/src/interview.ts`, `GET/POST /interview`, `src/components/Interview.tsx`, Mind card): 8 topics, ≤2 follow-ups each, pause/skip/resume, saves facts / goals / people (never-miss → rule) / playbook / explicit rules, writes the first profile summary. Text or keyboard-mic; questions spoken if voice replies are on. Tests: `brain/test/interview.test.ts`. *(written)*
 - [ ] F4. Autonomy policy table (internal = do, outward = ask_first, payments = never) + `activity_log` for every autonomous action.
 - [ ] F5. Task engine (`tasks` table, chained alarms or Workflows): research, quiz prep, day plan, draft replies — results into Mind.

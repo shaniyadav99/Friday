@@ -314,12 +314,13 @@ export default function SettingsScreen() {
       setGroqModels(list);
       const preferredOrder = [
         groqModel,
+        'qwen/qwen3.8-27b',
+        'openai/gpt-oss-120b',
+        'openai/gpt-oss-20b',
         'llama-3.1-8b-instant',
         'meta-llama/llama-4-scout-17b-16e-instruct',
-        'openai/gpt-oss-20b',
         'llama-3.3-70b-versatile',
         'qwen/qwen3-32b',
-        'openai/gpt-oss-120b',
       ];
       const best = preferredOrder.find((id) => list.some((m) => m.id === id)) ?? list[0]?.id;
       if (best && best !== groqModel) {
