@@ -7,6 +7,7 @@ import { complete, parseJsonLoose } from './llm';
 import { computeRoutine, describeRoutine } from './routine';
 import { openLoops } from './training';
 import { DAY, fmtLocal, logicalDay } from './time';
+import { predictMood } from './ml/mood';
 
 export interface PlanItem {
   id: number;
@@ -92,6 +93,7 @@ export async function buildDayPlan(store: Store, env: Env, now: number, tz: stri
   const sleep = store.first<{ value: number }>("SELECT value FROM health WHERE metric = 'sleep_session' AND ts >= ? ORDER BY ts DESC LIMIT 1", now - 18 * 3_600_000);
   const mood = store.first<{ mood: number; energy: number }>('SELECT mood, energy FROM mood_log ORDER BY ts DESC LIMIT 1');
   const existing = getPlan(store, day);
+  const est = predictMood(store, now, tz);
 
   type Out = { items?: { title: string; source?: string; ref_id?: number; at?: string }[]; focus?: string };
   let out: Out | null = null;
@@ -114,7 +116,7 @@ If they slept badly or mood/energy is low, plan less and lighter.`,
           content: [
             `Now: ${fmtLocal(now, tz)}`,
             describeRoutine(computeRoutine(store, tz, now)),
-            `Last night's sleep: ${sleep ? `${Math.round((sleep.value / 60) * 10) / 10} h` : 'unknown'}; last mood/energy: ${mood ? `${mood.mood}/5, ${mood.energy || '?'}/5` : 'unknown'}`,
+            `Last night's sleep: ${sleep ? `${Math.round((sleep.value / 60) * 10) / 10} h` : 'unknown'}; last mood/energy: ${mood ? `${mood.mood}/5, ${mood.energy || '?'}/5` : 'unknown'}${est.confident ? `; model estimate today: mood ${est.mood}/5, energy ${est.energy}/5` : ''}`,
             `Goals: ${goals.map((g) => `[${g.id}] ${g.title} (${g.progress}%${g.target_date ? `, due ${g.target_date}` : ''})`).join('; ') || 'none'}`,
             `Reviews due: ${reviews.map((r) => `[${r.id}] ${r.name}`).join('; ') || 'none'}`,
             `Open loops: ${loops.map((l) => `[${l.id}] ${l.summary}`).join('; ') || 'none'}`,

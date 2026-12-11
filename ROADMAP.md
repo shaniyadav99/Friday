@@ -143,15 +143,15 @@ Code: `brain/src/ml/` (plain TypeScript, no libraries, weights stored in the Dur
 ### Still to build
 - [ ] G6. **On-device wake word** (replaces C2): small keyword-spotting model on the phone (openWakeWord ONNX or a custom
       MFCC + small CNN trained on Shani's own "Friday" recordings, recorded during onboarding). Only then stream to STT.
-- [ ] G7. **Mood / energy model**: features from sleep, HRV, resting HR, steps, chat length/tone, phone usage at night;
+- [x] G7. *(written: `brain/src/ml/mood.ts`, `POST /mood`, `log_mood` / `estimate_mood` tools, Mind one-tap check-in, used in prompts + day plan)* **Mood / energy model**: features from sleep, HRV, resting HR, steps, chat length/tone, phone usage at night;
       label = one-tap daily mood check-in (😞 😐 🙂 😄). Used to adapt tone, workload and check-in timing.
-- [ ] G8. **Reply-style model** for drafts: n-gram / retrieval model over Shani's own sent replies per person, so drafts sound
+- [x] G8. *(written: `src/ai/replyStyle.ts` on the phone — style profile + relevant past replies + no-AI reuse fallback in `replies.ts`; sent replies sync to the brain as `reply_sent` events, used by `draft_replies` tasks and as an importance label)* **Reply-style model** for drafts: n-gram / retrieval model over Shani's own sent replies per person, so drafts sound
       like them without an LLM; LLM only polishes if available.
 - [ ] G9. **Self-hosted language model**: open-weight model (Qwen / Llama / Gemma) with a LoRA fine-tuned on Shani's
       conversations + corrections (free Kaggle/Colab GPU), served via Cloudflare Workers AI LoRA or on-device (llama.cpp/MLC).
       Cloud LLMs become optional fallback only.
-- [ ] G10. Model backup/export (`GET /export` includes weights) and a "reset model" button per model.
-- [ ] G11. Offline evaluation script: replay labelled `ml_examples` to report precision/recall of the importance model weekly.
+- [x] G10. *(written: `GET /export`, `POST /models/:name/reset`, `POST /models/importance/retrain`, `POST /forget-everything` with exact confirm = D11)* Model backup/export (`GET /export` includes weights) and a "reset model" button per model.
+- [x] G11. *(written: `ml/report.ts` — honest precision/recall from pre-label predictions, weekly in the reflection + weekly review + Mind)* Offline evaluation script: replay labelled `ml_examples` to report precision/recall of the importance model weekly.
 
 ---
 

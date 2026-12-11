@@ -11,6 +11,7 @@ import {
   type Conversation,
 } from '../lib/messages';
 import type { AppSettings } from '../lib/settings';
+import { describeStyle, reuseReply, similarReplies, styleProfile } from './replyStyle';
 
 export type Draft = { summary: string; reply: string };
 
@@ -25,12 +26,26 @@ export async function draftReply(opts: {
 }): Promise<Draft> {
   const { db, settings, conversation: c } = opts;
   const creds: AiCredentials = opts.creds ?? { geminiKey: opts.apiKey };
-  const [memories, examples, edits, person] = await Promise.all([
+  const lastIncoming = c.messages[c.messages.length - 1]?.text ?? '';
+  const [memories, recentExamples, edits, person, profile, similar] = await Promise.all([
     getMemories(db),
     getStyleExamples(db, c.conversation),
     getRecentEditedReplies(db, 4),
     findPerson(db, c.conversation),
+    styleProfile(db),
+    similarReplies(db, c.conversation, c.messages.slice(-3).map((m) => m.text).join(' '), 6),
   ]);
+  // Most relevant past replies first (own reply-style model), then recent ones for this chat.
+  const seen = new Set<string>();
+  const examples = [...similar.filter((x) => x.sim > 0.05), ...recentExamples]
+    .filter((e) => {
+      const key = `${e.incoming_text}|${e.reply_text}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .slice(0, 8);
+  const styleLine = describeStyle(profile);
   const name = settings.profile.userName.trim() || 'the user';
 
   const system = [
@@ -39,6 +54,7 @@ export async function draftReply(opts: {
     'If the message needs information you do not have (a date, a yes/no decision), write a natural short reply that asks or defers instead of inventing facts.',
     '',
     `How ${name} likes to reply: ${settings.profile.replyStyle.trim() || '(not specified; keep it short and natural)'}`,
+    styleLine ? `Measured style: ${styleLine}` : '',
     settings.profile.aboutMe.trim() ? `About ${name}: ${settings.profile.aboutMe.trim()}` : '',
     person
       ? `About ${c.conversation}: ${person.relationship || 'contact'}` +
@@ -72,13 +88,23 @@ export async function draftReply(opts: {
     `New messages:\n${chat}` +
     (opts.hint ? `\n\n${name}'s instruction for this reply: ${opts.hint}` : '');
 
-  const reply = await generateAiContent({
-    creds,
-    settings,
-    system,
-    contents: [{ role: 'user', parts: [{ text: prompt }] }],
-    signal: opts.signal,
-  });
+  let reply;
+  try {
+    reply = await generateAiContent({
+      creds,
+      settings,
+      system,
+      contents: [{ role: 'user', parts: [{ text: prompt }] }],
+      signal: opts.signal,
+    });
+  } catch (e) {
+    // No AI available: fall back to what they actually said last time to a near-identical message.
+    const reused = reuseReply(similar);
+    if (reused && (e as Error).name !== 'AbortError') {
+      return { summary: `Reused your earlier reply to a similar message: "${lastIncoming.slice(0, 60)}"`, reply: reused };
+    }
+    throw e;
+  }
 
   const out = textOf(reply);
   const summary = out.match(/SUMMARY:\s*(.+)/i)?.[1]?.trim() ?? '';

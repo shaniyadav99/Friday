@@ -8,6 +8,7 @@ import type { Tier } from './llm';
 import { getProfile, history, recall, recentEpisodes } from './memory';
 import { getPlaybook, listRules, openLoops, openQuestions } from './training';
 import { routerLearn, routerPredict } from './ml/learn';
+import { describeMood } from './ml/mood';
 import { computeRoutine, describeRoutine } from './routine';
 import { runTool, toolSchemas, type ToolContext } from './tools';
 import { fmtLocal } from './time';
@@ -22,7 +23,7 @@ const COMMON = ['remember', 'recall', 'forget', 'get_routine', 'schedule_checkin
 /** Every specialist can be trained. */
 const TRAINING = ['learn_rule', 'list_rules', 'disable_rule', 'update_playbook', 'track_loop', 'close_loop', 'list_loops', 'ask_later'];
 /** Working on her own: background tasks, the daily plan, and the autonomy policy. */
-const WORK = ['start_task', 'list_tasks', 'get_plan', 'update_plan_item', 'add_plan_item', 'replan_day', 'get_autonomy', 'set_autonomy'];
+const WORK = ['start_task', 'list_tasks', 'get_plan', 'update_plan_item', 'add_plan_item', 'replan_day', 'get_autonomy', 'set_autonomy', 'log_mood', 'estimate_mood'];
 
 export const SPECIALISTS: Record<AgentName, Specialist> = {
   companion: {
@@ -161,6 +162,7 @@ export function buildSystemPrompt(store: Store, env: Env, agent: AgentName, quer
     playbook,
     '',
     `Current local time: ${fmtLocal(now, tz)} (${tz}).`,
+    describeMood(store, now, tz),
     '',
     '## Who the user is (your own running summary)',
     profile || '(Nothing yet — you are just getting to know them. Be curious, ask one natural question at a time.)',

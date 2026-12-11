@@ -51,7 +51,7 @@ async function getHeadlessDb(): Promise<SQLiteDatabase> {
 }
 
 async function collectSqlEventsSince(db: SQLiteDatabase, sinceMs: number): Promise<{ events: BrainEvent[]; maxTs: number }> {
-  const [phoneEvts, msgEvts, callEvts] = await Promise.all([
+  const [phoneEvts, msgEvts, callEvts, replies] = await Promise.all([
     db.getAllAsync<{ app: string; title: string; text: string; timestamp: number }>(
       'SELECT app, title, text, timestamp FROM phone_events WHERE timestamp > ? ORDER BY timestamp ASC LIMIT 200',
       sinceMs,
@@ -62,6 +62,11 @@ async function collectSqlEventsSince(db: SQLiteDatabase, sinceMs: number): Promi
     ),
     db.getAllAsync<{ call_type: string; name: string; number: string; timestamp: number }>(
       'SELECT call_type, name, number, timestamp FROM call_events WHERE timestamp > ? ORDER BY timestamp ASC LIMIT 100',
+      sinceMs,
+    ),
+    // Replies the user really sent — the brain learns their writing style per person from these.
+    db.getAllAsync<{ app: string; conversation: string; incoming_text: string; reply_text: string; was_edited: number; created_at: number }>(
+      'SELECT app, conversation, incoming_text, reply_text, was_edited, created_at FROM sent_replies WHERE created_at > ? ORDER BY created_at ASC LIMIT 100',
       sinceMs,
     ),
   ]);
@@ -91,6 +96,20 @@ async function collectSqlEventsSince(db: SQLiteDatabase, sinceMs: number): Promi
       type: 'call',
       ts: c.timestamp,
       data: { direction: c.call_type, name: c.name || c.number || 'Unknown' },
+    });
+  }
+  for (const r of replies) {
+    if (r.created_at > maxTs) maxTs = r.created_at;
+    events.push({
+      type: 'reply_sent',
+      ts: r.created_at,
+      data: {
+        app: appName(r.app),
+        name: r.conversation,
+        incoming: r.incoming_text.slice(0, 200),
+        reply: r.reply_text.slice(0, 400),
+        edited: r.was_edited === 1,
+      },
     });
   }
   return { events, maxTs };

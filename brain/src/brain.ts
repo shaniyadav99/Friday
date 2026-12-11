@@ -15,6 +15,8 @@ import { buildMind } from './mind';
 import { interviewState, interviewStep, publicView } from './interview';
 import { getAutonomy, setAutonomy } from './autonomy';
 import { approveTask, cancelTask, createTask, listTasks, runTaskStep } from './tasks';
+import { logMood, predictMood } from './ml/mood';
+import { exportAll, resetModel, retrainImportance, weeklyModelReport } from './ml/report';
 import { addPlanItem, buildDayPlan, getPlan, planDay, setPlanStatus } from './plan';
 import { labelObservation, modelStats } from './ml/learn';
 import { observePerson } from './ml/people';
@@ -331,6 +333,39 @@ export class FridayBrain extends DurableObject<Env> {
     recordEngagement(this.store, Date.now());
     setPlanStatus(this.store, id, status);
     return { ok: true };
+  }
+
+  /* ------------------------------ mood, models, data ------------------------------ */
+
+  async mood(mood: number, energy: number, note: string) {
+    const now = Date.now();
+    recordEngagement(this.store, now);
+    return { id: logMood(this.store, mood, energy, note, now, this.tz), prediction: predictMood(this.store, now, this.tz) };
+  }
+
+  async models() {
+    const now = Date.now();
+    return { ...modelStats(this.store, this.tz, now), mood: predictMood(this.store, now, this.tz), report: weeklyModelReport(this.store, now) };
+  }
+
+  async modelReset(name: string) {
+    return resetModel(this.store, name);
+  }
+
+  async modelRetrain() {
+    return retrainImportance(this.store);
+  }
+
+  async exportData() {
+    return exportAll(this.store);
+  }
+
+  /** Irreversible: wipes all of FRIDAY's memory in this Durable Object. */
+  async forgetEverything() {
+    await this.ctx.storage.deleteAlarm();
+    await this.ctx.storage.deleteAll();
+    this.store.migrate();
+    return { ok: true, forgotten: true };
   }
 
   async autonomy() {

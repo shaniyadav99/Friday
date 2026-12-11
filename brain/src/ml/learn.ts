@@ -73,7 +73,8 @@ function applyLabel(store: Store, model: LogReg, id: number, y: number, weight: 
   }
   // If a weaker label was already learned, nudge with the difference only.
   const w = ex.label != null ? weight - Number(ex.weight) : weight;
-  model.update(hashFeatures(f, IMPORTANCE_DIMS), y, w);
+  const before = model.update(hashFeatures(f, IMPORTANCE_DIMS), y, w);
+  if (ex.label == null) store.run('UPDATE ml_examples SET pred = ? WHERE id = ?', before, id);
   store.run('UPDATE ml_examples SET label = ?, weight = ?, label_source = ? WHERE id = ?', y, weight, source, id);
   return true;
 }
@@ -103,7 +104,7 @@ export function implicitLabels(store: Store, events: PhoneEvent[], now: number) 
   for (const e of events) {
     const dir = String(e.data?.direction ?? '');
     const who = personOf(e);
-    if (e.type === 'call' && (dir === 'outgoing' || dir === 'answered') && who) {
+    if (((e.type === 'call' && (dir === 'outgoing' || dir === 'answered')) || e.type === 'reply_sent') && who) {
       // You called / picked up → recent things from this person mattered.
       for (const r of store.all<{ id: number }>(
         "SELECT id FROM ml_examples WHERE model = 'importance' AND person = ? AND ts BETWEEN ? AND ? AND (label IS NULL OR weight < 0.4)",
@@ -169,6 +170,7 @@ export function modelStats(store: Store, tz: string, now: number) {
     },
     router: { learnedFrom: router.metrics.n, accuracy: pct(router.metrics.acc), mode: router.confident() ? 'active' : 'learning' },
     timing: bestHours(store, tz, now),
+    report: store.getKV<unknown>('model_report', null),
     people: topPeople(store, 8),
   };
 }

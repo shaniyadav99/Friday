@@ -98,6 +98,24 @@ export default {
           if (!b?.class || !b.level) return json({ error: 'class and level required' }, 400);
           return json(await brain.updateAutonomy(b.class, b.level));
         }
+        case 'POST /mood': {
+          const b = await body<{ mood?: number; energy?: number; note?: string }>(req);
+          if (!Number.isFinite(Number(b?.mood))) return json({ error: 'mood (1-5) required' }, 400);
+          return json(await brain.mood(Number(b!.mood), Number(b!.energy ?? 0) || 0, String(b!.note ?? '')));
+        }
+        case 'GET /models':
+          return json(await brain.models());
+        case 'POST /models/importance/retrain':
+          return json(await brain.modelRetrain());
+        case 'GET /export':
+          return new Response(JSON.stringify(await brain.exportData()), {
+            headers: { 'Content-Type': 'application/json', 'Content-Disposition': 'attachment; filename="friday-export.json"' },
+          });
+        case 'POST /forget-everything': {
+          const b = await body<{ confirm?: string }>(req);
+          if (b?.confirm !== 'FORGET EVERYTHING') return json({ error: 'Send {"confirm":"FORGET EVERYTHING"} — this cannot be undone.' }, 400);
+          return json(await brain.forgetEverything());
+        }
         case 'GET /mind':
           return json(await brain.mind());
         case 'POST /feedback': {
@@ -123,6 +141,8 @@ export default {
           return json(await brain.rules());
         default: {
           // Routes with an id: DELETE /rules/:id, POST /questions/:id/answer, POST /observations/:id/dismiss, POST /loops/:id/close
+          const reset = url.pathname.match(/^\/models\/([a-z]+)\/reset\/?$/);
+          if (reset && req.method === 'POST') return json(await brain.modelReset(reset[1]));
           const m = url.pathname.match(/^\/(rules|questions|observations|loops|tasks|plan)\/(\d+)(?:\/(answer|dismiss|close|drop|approve|cancel|done|skip|todo))?\/?$/);
           if (m) {
             const id = Number(m[2]);

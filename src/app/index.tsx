@@ -16,7 +16,9 @@ import {
   approveTask,
   cancelTask,
   closeLoop,
+  logMood,
   replanToday,
+  retrainImportanceModel,
   setPlanItem,
   deleteRule,
   dismissObservation,
@@ -134,6 +136,32 @@ export default function MindScreen() {
               <SmallButton t={t} label="Retry" onPress={load} />
               <SmallButton t={t} label="Diagnostics" onPress={() => router.push('/settings')} />
             </View>
+          </Card>
+        ) : null}
+
+        {mind?.mood && !mind.mood.loggedToday ? (
+          <Card t={t}>
+            <Text style={[body, { fontWeight: '600' }]}>How are you feeling today?</Text>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 8 }}>
+              {['😞', '😕', '😐', '🙂', '😄'].map((e, i) => (
+                <Pressable
+                  key={e}
+                  onPress={() => act(() => logMood(i + 1), 'Thanks — noted.')}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Mood ${i + 1} of 5`}
+                  style={({ pressed }) => ({ padding: 8, opacity: pressed ? 0.5 : 1 })}
+                >
+                  <Text style={{ fontSize: 30 }}>{e}</Text>
+                </Pressable>
+              ))}
+            </View>
+            {mind.mood.estimate.confident ? (
+              <Text style={[muted, { marginTop: 4 }]}>
+                Her guess from your sleep & body signals: {mind.mood.estimate.mood}/5 mood, {mind.mood.estimate.energy}/5 energy
+              </Text>
+            ) : (
+              <Text style={[muted, { marginTop: 4 }]}>One tap a day teaches her how sleep and your day affect you.</Text>
+            )}
           </Card>
         ) : null}
 
@@ -517,7 +545,21 @@ function ModelsCard({ t, models }: { t: Theme; models: NonNullable<BrainMind['le
           Important people: {models.people.filter((p) => p.tier === 'close').map((p) => p.person).join(', ') || 'still learning'}
         </Text>
       ) : null}
+      {models.report?.week?.n ? (
+        <Text style={line}>
+          Honest score this week: {models.report.week.accuracy}% right on {models.report.week.n} things you judged (caught {models.report.week.recall ?? '–'}% of what mattered)
+        </Text>
+      ) : null}
       <Text style={line}>Every 👍 / 👎 / dismiss trains these directly.</Text>
+      <SmallButton
+        t={t}
+        label="Rebuild from my feedback"
+        onPress={() =>
+          retrainImportanceModel()
+            .then((r) => Alert.alert('Rebuilt', `Learned again from ${r.examples} signals.`))
+            .catch((e) => Alert.alert('FRIDAY', (e as Error).message))
+        }
+      />
     </Card>
   );
 }

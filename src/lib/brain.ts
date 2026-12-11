@@ -343,6 +343,7 @@ export type MindRule = { id: number; text: string; fired: number };
 
 export type BrainMind = {
   greeting: string;
+  mood?: { loggedToday: boolean; estimate: MoodEstimate };
   interview?: { status: 'not_started' | 'in_progress' | 'paused' | 'done'; topic: string; progress: { index: number; total: number }; saved: number };
   now: string;
   status: 'idle' | 'working';
@@ -377,6 +378,7 @@ export type BrainMind = {
       router: { learnedFrom: number; accuracy: number; mode: 'learning' | 'active' };
       timing: { hour: number; mean: number; trials: number }[];
       people: { person: string; tier: string; engagement: number; contacts: number }[];
+      report?: { week: { n: number; accuracy: number | null; precision: number | null; recall: number | null } } | null;
     };
   };
 };
@@ -471,4 +473,20 @@ export async function cancelTask(id: number): Promise<{ ok: boolean }> {
 
 export async function setAutonomyLevel(cls: string, level: AutonomyLevel): Promise<{ ok: boolean; error?: string }> {
   return requestJson('/autonomy', { method: 'PUT', body: { class: cls, level }, timeoutMs: 10_000, retries: 0 });
+}
+
+/* ------------------------------ mood & models (step 4) ------------------------------ */
+
+export type MoodEstimate = { mood: number; energy: number; confident: boolean; learnedFrom: number; avgError: number };
+
+export async function logMood(mood: number, energy = 0, note = ''): Promise<{ id: number; prediction: MoodEstimate }> {
+  return requestJson('/mood', { method: 'POST', body: { mood, energy, note }, timeoutMs: 10_000, retries: 0 });
+}
+
+export async function retrainImportanceModel(): Promise<{ ok: boolean; examples: number; accuracy: number }> {
+  return requestJson('/models/importance/retrain', { method: 'POST', timeoutMs: 30_000, retries: 0 });
+}
+
+export async function resetModel(name: 'importance' | 'router' | 'timing' | 'mood' | 'energy'): Promise<{ ok: boolean }> {
+  return requestJson(`/models/${name}/reset`, { method: 'POST', timeoutMs: 10_000, retries: 0 });
 }

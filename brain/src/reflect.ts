@@ -8,6 +8,7 @@ import { addFact, forgetFact, getProfile, setProfile } from './memory';
 import { computeRoutine, describeRoutine, isLikelyAsleep } from './routine';
 import { healthSummary } from './health';
 import { askLater, getPlaybook, openLoops, setPlaybook } from './training';
+import { describeReport, weeklyModelReport } from './ml/report';
 import { DAY, fmtLocal, localParts, logicalDay, nextLocalTime } from './time';
 
 interface ReflectionOut {
@@ -148,6 +149,7 @@ Rules for checkins: 0-3 for the next day, only when genuinely helpful (follow up
 
   // Weekly "what I learned about you — correct me" (F3f), once every ~7 days at a time they usually talk.
   if (now - store.getKV<number>('last_weekly_review', 0) > 6.5 * DAY) {
+    const modelLine = describeReport(weeklyModelReport(store, now));
     const hour = routine.bestTalkHours[0] ?? 20;
     const at = nextLocalTime(`${String(hour).padStart(2, '0')}:15`, tz, now);
     if (!isLikelyAsleep(routine, at, tz)) {
@@ -156,7 +158,7 @@ Rules for checkins: 0-3 for the next day, only when genuinely helpful (follow up
         'checkin',
         'companion',
         '[proactive] Weekly review. Use recall and list_rules to tell the user, in 4-6 short lines: what you learned about them this week, rules/playbook changes, ' +
-          'what you did for them, and one thing you are unsure about. End by asking them to correct anything wrong.',
+          `what you did for them, and one thing you are unsure about. Also mention honestly: ${modelLine} End by asking them to correct anything wrong.`,
       );
       store.setKV('last_weekly_review', now);
     }

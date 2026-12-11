@@ -155,3 +155,29 @@ export class Softmax extends Linear {
     return this.metrics.n >= minN && this.metrics.acc >= minAcc;
   }
 }
+
+/** Online linear regression (squared loss, AdaGrad) — used by the mood model. Metric: EMA of absolute error. */
+export class LinReg extends Linear {
+  static load(store: Store, key: string, dims = 256) {
+    return new LinReg(key, dims, 1, store.getKV<Saved | null>(`model:${key}`, null));
+  }
+
+  predict(x: Sparse): number {
+    let z = 0;
+    for (let j = 0; j < x.idx.length; j++) z += this.w[x.idx[j]] * x.val[j];
+    return z;
+  }
+
+  update(x: Sparse, y: number, weight = 1, lr = 0.1, l2 = 1e-3): number {
+    const p = this.predict(x);
+    const err = p - y;
+    // acc slot stores "within 1 point" rate, loss slot stores absolute error.
+    this.track(Math.abs(err) <= 1, Math.abs(err));
+    for (let j = 0; j < x.idx.length; j++) this.step(x.idx[j], err * weight * x.val[j], lr, l2);
+    return p;
+  }
+
+  confident(minN = 14, maxMae = 0.9) {
+    return this.metrics.n >= minN && this.metrics.loss <= maxMae;
+  }
+}

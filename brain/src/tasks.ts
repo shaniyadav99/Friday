@@ -198,6 +198,24 @@ async function draftsStep(store: Store, env: Env, now: number): Promise<StepOut>
   const loops = openLoops(store, 10).filter((l) => l.kind === 'waiting_reply' && l.person);
   if (!loops.length) return { done: true, result: JSON.stringify({ drafts: [] }) };
   const style = recall(store, 'reply style tone writes messages', 8, now).map((f) => f.text);
+  // Their real replies (synced from the phone as reply_sent events) — the reply-style model's training data.
+  const sent = store
+    .all<{ data: string }>("SELECT data FROM events WHERE type = 'reply_sent' ORDER BY ts DESC LIMIT 300")
+    .map((r) => {
+      try {
+        return JSON.parse(r.data) as { name?: string; incoming?: string; reply?: string };
+      } catch {
+        return {};
+      }
+    })
+    .filter((d) => d.reply);
+  const examplesFor = (person: string) =>
+    sent
+      .filter((d) => String(d.name ?? '').toLowerCase().includes(person.toLowerCase()))
+      .slice(0, 4)
+      .concat(sent.slice(0, 3))
+      .slice(0, 6)
+      .map((d) => `They: "${d.incoming ?? ''}" → you: "${d.reply}"`);
   const { message } = await complete(env, {
     tier: 'smart',
     json: true,
@@ -212,7 +230,9 @@ async function draftsStep(store: Store, env: Env, now: number): Promise<StepOut>
       },
       {
         role: 'user',
-        content: `How they write: ${style.join('; ') || 'casual, short'}\nPlaybook:\n${getPlaybook(store)}\n\nPending:\n${loops.map((l) => `[${l.id}] ${l.person}: ${l.summary}`).join('\n')}`,
+        content: `How they write: ${style.join('; ') || 'casual, short'}\nPlaybook:\n${getPlaybook(store)}\n\nPending:\n${loops
+          .map((l) => `[${l.id}] ${l.person}: ${l.summary}\n  Their real past replies:\n  ${examplesFor(l.person).join('\n  ') || '(none yet)'}`)
+          .join('\n')}`,
       },
     ],
   });

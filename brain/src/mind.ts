@@ -10,6 +10,7 @@ import { interviewState, publicView } from './interview';
 import { getPlan, planDay, planStats } from './plan';
 import { listTasks } from './tasks';
 import { getAutonomy } from './autonomy';
+import { loggedToday, predictMood } from './ml/mood';
 
 const clean = (reason: string) => reason.replace(/^\[(proactive|timed|evening)\]\s*/g, '');
 
@@ -36,6 +37,7 @@ export function buildMind(store: Store, tz: string, userName: string, now = Date
   return {
     greeting: `${greeting}, ${userName}`,
     interview: publicView(interviewState(store)),
+    mood: { loggedToday: loggedToday(store, now, tz), estimate: predictMood(store, now, tz) },
     now: fmtLocal(now, tz),
     status: working.length ? 'working' : 'idle',
     working,

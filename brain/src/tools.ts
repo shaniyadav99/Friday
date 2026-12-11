@@ -22,6 +22,7 @@ import {
 import { classForDeviceAction, getAutonomy, levelFor, setAutonomy } from './autonomy';
 import { createTask, listTasks, TASK_KINDS } from './tasks';
 import { addPlanItem, buildDayPlan, getPlan, planDay, setPlanStatus } from './plan';
+import { logMood, predictMood } from './ml/mood';
 import { computeRoutine, describeRoutine } from './routine';
 import { healthSeries, healthSummary, KNOWN_METRICS } from './health';
 import { readPage, webSearch } from './search';
@@ -514,6 +515,23 @@ export const TOOLS: Record<string, Tool> = {
       const err = setAutonomy(store, String(a.action_class), String(a.level), now);
       return err ? { ok: false, error: err } : { ok: true };
     },
+  },
+
+  log_mood: {
+    schema: fn(
+      'log_mood',
+      'Record how the user feels when they tell you (e.g. in the evening review): mood 1–5, energy 1–5. This trains your mood model.',
+      { mood: num('1 awful … 5 great'), energy: num('1 drained … 5 full of energy (optional)'), note: str('Optional short reason in their words') },
+      ['mood'],
+    ),
+    run: (a, { store, now, tz }) => {
+      if (!Number.isFinite(Number(a.mood))) return { ok: false, error: 'mood 1-5 required' };
+      return { ok: true, id: logMood(store, Number(a.mood), Number(a.energy ?? 0) || 0, String(a.note ?? ''), now, tz) };
+    },
+  },
+  estimate_mood: {
+    schema: fn('estimate_mood', "Your own model's estimate of the user's mood/energy today (from sleep, body signals, yesterday).", {}),
+    run: (_a, { store, now, tz }) => predictMood(store, now, tz),
   },
 
   /* ------------------------------ phone device actions ------------------------------ */
