@@ -42,7 +42,11 @@ export class Store {
 
   migrate() {
     const version = this.tableExists('kv') ? this.getKV<number>('schema_version', 0) : 0;
-    if (version >= 1) return;
+    if (version < 1) this.migrateV1();
+    if (version < 2) this.migrateV2();
+  }
+
+  private migrateV1() {
     this.sql.exec(`
       CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 
@@ -175,6 +179,80 @@ export class Store {
       );
     `);
     this.setKV('schema_version', 1);
+  }
+
+  /** Phase F — trainable colleague: open loops, observations, rules, feedback, questions, activity log. */
+  private migrateV2() {
+    this.sql.exec(`
+      -- things in flight: promises, people waiting for a reply, follow-ups
+      CREATE TABLE IF NOT EXISTS open_loops (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        ts INTEGER NOT NULL,
+        kind TEXT NOT NULL DEFAULT 'todo',      -- todo | waiting_reply | follow_up | promise
+        summary TEXT NOT NULL,
+        person TEXT NOT NULL DEFAULT '',
+        due_at INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'open',    -- open | done | dropped
+        source TEXT NOT NULL DEFAULT 'chat'     -- chat | attention | reflection
+      );
+      CREATE INDEX IF NOT EXISTS idx_loops_status ON open_loops (status, ts);
+
+      -- what FRIDAY noticed (Mind feed)
+      CREATE TABLE IF NOT EXISTS observations (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        ts INTEGER NOT NULL,
+        source TEXT NOT NULL DEFAULT '',        -- attention | health | rule | reflection
+        summary TEXT NOT NULL,
+        importance INTEGER NOT NULL DEFAULT 2,  -- 0..5
+        status TEXT NOT NULL DEFAULT 'new'      -- new | seen | dismissed
+      );
+      CREATE INDEX IF NOT EXISTS idx_obs_ts ON observations (ts);
+
+      -- taught rules: "whenever X, do Y"
+      CREATE TABLE IF NOT EXISTS rules (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        text TEXT NOT NULL,
+        trigger_json TEXT NOT NULL,             -- JSON RuleTrigger
+        action_json TEXT NOT NULL,              -- JSON RuleAction
+        enabled INTEGER NOT NULL DEFAULT 1,
+        created_at INTEGER NOT NULL,
+        fired_count INTEGER NOT NULL DEFAULT 0,
+        last_fired_at INTEGER NOT NULL DEFAULT 0
+      );
+
+      -- thumbs up/down + corrections on anything FRIDAY produced
+      CREATE TABLE IF NOT EXISTS feedback (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        ts INTEGER NOT NULL,
+        target_type TEXT NOT NULL,              -- chat | observation | outbox | rule | note
+        target_id INTEGER NOT NULL DEFAULT 0,
+        rating INTEGER NOT NULL DEFAULT 0,      -- 1 up, -1 down, 0 none
+        correction TEXT NOT NULL DEFAULT '',
+        applied TEXT NOT NULL DEFAULT ''        -- what FRIDAY changed because of it
+      );
+
+      -- questions FRIDAY wants to ask to learn (instead of guessing)
+      CREATE TABLE IF NOT EXISTS questions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        ts INTEGER NOT NULL,
+        question TEXT NOT NULL,
+        why TEXT NOT NULL DEFAULT '',
+        topic TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'open',    -- open | answered | dropped
+        answer TEXT NOT NULL DEFAULT '',
+        answered_at INTEGER NOT NULL DEFAULT 0
+      );
+
+      -- everything FRIDAY did on her own (shown as "I did X because Y")
+      CREATE TABLE IF NOT EXISTS activity_log (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        ts INTEGER NOT NULL,
+        kind TEXT NOT NULL,
+        summary TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_activity_ts ON activity_log (ts);
+    `);
+    this.setKV('schema_version', 2);
   }
 
   private tableExists(name: string) {

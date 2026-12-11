@@ -173,6 +173,14 @@ All routes except `GET /` need `Authorization: Bearer <FRIDAY_TOKEN>`.
 | `GET /outbox` | — | `{ items }` — proactive messages not yet delivered to the app (drained on read) |
 | `GET /state` | — | profile, learned routine, facts, goals, upcoming check-ins, 7-day health |
 | `POST /reflect` | — | run reflection now |
+| `POST /facts` | `{ "facts": [{ "text", "kind", "importance" }] }` | bulk import |
+| `GET /mind` | — | home screen: needs you, noticed, done for you, planned, goals, learned (rules, playbook, stats) |
+| `POST /feedback` | `{ "target_type": "chat\|observation\|outbox\|rule\|note", "target_id", "rating": 1\|-1\|0, "correction" }` | `{ id, applied }` — what she changed |
+| `GET /playbook`, `PUT /playbook` | `{ "playbook": "## ..." }` | read / replace "how to work with you" |
+| `GET /rules`, `DELETE /rules/:id` | — | taught rules |
+| `POST /questions/:id/answer` | `{ "answer" }` | answer one of her learning questions |
+| `POST /observations/:id/dismiss` | — | hide a noticed item |
+| `POST /loops/:id/close`, `POST /loops/:id/drop` | — | finish / drop an open loop |
 
 **Event types the phone should send** (`ts` = epoch ms):
 - user activity (teaches routine): `screen_on`, `unlock`, `app_open` (`data.app`), `user_present`, `typing`, `voice_command`

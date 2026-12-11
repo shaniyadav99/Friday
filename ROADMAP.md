@@ -83,14 +83,36 @@ Setup steps: `brain/SETUP.md`. The brain code was written **without ever compili
 Full spec: **`docs/COLLEAGUE_BRAIN.md`**. Shani's feedback after installing: the app doesn't work, and even
 working it feels like a chat app. They want a colleague they can train, who then understands everything about them.
 
-- [ ] F0. Make the installed app work on device + Diagnostics screen.
-- [ ] F2 + F3a–F3c. Open loops, taught rules, feedback (👍/👎/correct) on everything, editable playbook.
-- [ ] F6. Mind screen as the new home (`GET /mind`); chat becomes a tab + mic button.
-- [ ] F1. Attention loop: triage every synced event/health batch → observe / notify / start task.
-- [ ] F3e. She queues questions to learn; onboarding interview.
-- [ ] F4 + F5. Autonomy policy (internal = do, outward = ask) + task engine (she works on her own).
-- [ ] F7 + F8. Morning briefing on first unlock, evening review, weekly review, daily plan.
-- [ ] F3d, F3f, F9, F10. Skills, weekly "what I learned", colleague voice, metrics + training evals.
+### Written on the work Mac WITHOUT compiling or running (branch `feat/colleague-brain`) — verify first
+
+- [ ] **FV. Verify the Phase F code:** `cd brain && npm run check && npx vitest run` (new: `test/training.test.ts`),
+      phone `npx tsc --noEmit && npx expo lint`, deploy brain, rebuild app. Fix whatever breaks. Check especially:
+  - schema v2 migration runs on the existing deployed Durable Object (tables `open_loops`, `observations`, `rules`, `feedback`, `questions`, `activity_log`);
+  - `md="psychology"` / `sf="brain.head.profile"` tab icons exist (swap if not);
+  - `src/app/index.tsx` is now the **Mind** screen and the old chat/HUD moved to `src/app/chat.tsx` (check deep links / `router.replace('/')`);
+  - Groq 8B returns valid JSON for attention triage (`response_format: json_object`); if flaky, move triage to the `smart` tier.
+- [x] F2. Open loops: `track_loop` / `close_loop` / `list_loops` tools, attention creates `waiting_reply` loops, shown in Mind → Needs you. *(written)*
+- [x] F3a. Taught rules: `learn_rule` (draft → read back → confirmed), event / time / health / first-unlock triggers, notify / remind / start_task / ignore actions, `GET /rules`, `DELETE /rules/:id`. *(written)*
+- [x] F3b. Feedback: `POST /feedback` → correction turned into facts / playbook bullets / rules, 👎 without words queues a question. *(written)*
+- [x] F3c. Playbook: in every prompt, `GET/PUT /playbook`, `update_playbook` tool, nightly reflection may rewrite it. *(written)*
+- [x] F3e (part). Questions queue: `ask_later` tool, attention + reflection add questions, `POST /questions/:id/answer` → fact. *(written)*
+- [x] F3f. Weekly "what I learned — correct me", self-scheduled by the reflection. *(written)*
+- [x] F1. Attention loop on every `/events` batch: rules → first-unlock morning briefing → noise filter → one fast-LLM triage → observe / notify / loop / ask. Quiet hours respected. *(written)*
+- [x] F6. Mind screen (`GET /mind`, `src/app/index.tsx`, `src/components/MindCards.tsx`): needs you, noticed, done for you, goals, planned, learned (rules + playbook editor), 👍/👎/Correct on items, "Talk to FRIDAY" button. *(written)*
+- [x] F7 (part). Morning briefing on first unlock after 05:00 local. *(written)*
+
+### Still to build
+
+- [ ] F0. Make the installed app work on device + **Diagnostics** screen (brain reachable, last sync, last outbox poll, permissions, queue size). Ask Shani for the exact failure / `adb logcat`.
+- [ ] F6b. 👍/👎/Correct on assistant replies in the Chat/HUD screen (`chatWithBrain` now returns `messageId`; use `sendFeedback({target_type: 'chat', target_id})`).
+- [ ] F3e (rest). Onboarding **interview** (~15 min, voice or text, pausable) seeding goals, people, routine, playbook, rules.
+- [ ] F4. Autonomy policy table (internal = do, outward = ask_first, payments = never) + `activity_log` for every autonomous action.
+- [ ] F5. Task engine (`tasks` table, chained alarms or Workflows): research, quiz prep, day plan, draft replies — results into Mind.
+- [ ] F7 (rest). Evening review conversation at a learned free time.
+- [ ] F8. Daily plan (`plan_items`), adjusted when things slip.
+- [ ] F3d. Skills (taught multi-step procedures).
+- [ ] F9. Colleague voice tuning from real conversations.
+- [ ] F10. Training evals in `brain/evals/` (teach rule → trigger → assert; correction → assert playbook/fact) + trend metrics.
 
 C1 (confirm before sending) and C2 (on-device wake word) still matter — do them alongside F4.
 

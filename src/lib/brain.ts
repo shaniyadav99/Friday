@@ -26,6 +26,8 @@ export type BrainChatResponse = {
   reply: string;
   agent: 'companion' | 'coach' | 'teacher' | 'researcher' | 'health';
   toolsUsed: string[];
+  /** Assistant message id — pass to sendFeedback({ target_type: 'chat', target_id }). */
+  messageId?: number;
   actions?: BrainDeviceAction[];
 };
 
@@ -95,7 +97,7 @@ async function resolveConfig(override?: { url: string; token: string }): Promise
 async function requestJson<T>(
   path: string,
   opts: {
-    method?: 'GET' | 'POST';
+    method?: 'GET' | 'POST' | 'PUT' | 'DELETE';
     body?: unknown;
     timeoutMs?: number;
     retries?: number;
@@ -327,4 +329,79 @@ export async function migrateLocalMemoriesToBrain(
 
   await setSetting(db, 'brain_migrated', 'true');
   return { stored, alreadyDone: false };
+}
+
+/* ------------------------------ Mind & training (Phase F) ------------------------------ */
+
+export type MindQuestion = { id: number; question: string; why: string; topic: string };
+export type MindLoop = { id: number; ts: number; kind: string; summary: string; person: string; due: string | null };
+export type MindObservation = { id: number; ts: number; source: string; summary: string; importance: number; status: string; when: string };
+export type MindMessage = { id: number; ts: number; title: string; body: string; agent: string; when: string };
+export type MindActivity = { id: number; ts: number; kind: string; summary: string; when: string };
+export type MindPlanned = { id: number; at: string; kind: string; agent: string; what: string };
+export type MindRule = { id: number; text: string; fired: number };
+
+export type BrainMind = {
+  greeting: string;
+  now: string;
+  status: 'idle' | 'working';
+  working: { id: number; agent: string; what: string }[];
+  needsYou: { questions: MindQuestion[]; loops: MindLoop[] };
+  noticed: MindObservation[];
+  doneForYou: {
+    messages: MindMessage[];
+    notes: { id: number; ts: number; title: string; when: string }[];
+    activity: MindActivity[];
+    lastDay: { day: string; summary: string } | null;
+  };
+  planned: MindPlanned[];
+  goals: { id: number; title: string; progress: number; target_date: string }[];
+  learned: {
+    facts: number;
+    rules: MindRule[];
+    correctionsThisWeek: number;
+    thumbsUpThisWeek: number;
+    thumbsDownThisWeek: number;
+    approvalRate: number | null;
+    questionsAnswered: number;
+    openQuestions: number;
+    routineConfidence: string;
+    playbook: string;
+  };
+};
+
+export type FeedbackTarget = 'chat' | 'observation' | 'outbox' | 'rule' | 'note';
+
+export async function getMind(): Promise<BrainMind> {
+  return requestJson<BrainMind>('/mind', { method: 'GET', timeoutMs: 12_000, retries: 1 });
+}
+
+/** 👍 (1) / 👎 (-1) / correction text on anything FRIDAY produced. Returns what she changed. */
+export async function sendFeedback(input: {
+  target_type: FeedbackTarget;
+  target_id: number;
+  rating: -1 | 0 | 1;
+  correction?: string;
+}): Promise<{ id: number; applied: string }> {
+  return requestJson('/feedback', { method: 'POST', body: input, timeoutMs: 30_000, retries: 0 });
+}
+
+export async function answerBrainQuestion(id: number, answer: string): Promise<{ ok: boolean }> {
+  return requestJson(`/questions/${id}/answer`, { method: 'POST', body: { answer }, timeoutMs: 12_000, retries: 0 });
+}
+
+export async function dismissObservation(id: number): Promise<{ ok: boolean }> {
+  return requestJson(`/observations/${id}/dismiss`, { method: 'POST', timeoutMs: 10_000, retries: 0 });
+}
+
+export async function closeLoop(id: number, dropped = false): Promise<{ ok: boolean }> {
+  return requestJson(`/loops/${id}/${dropped ? 'drop' : 'close'}`, { method: 'POST', timeoutMs: 10_000, retries: 0 });
+}
+
+export async function savePlaybook(playbook: string): Promise<{ playbook: string }> {
+  return requestJson('/playbook', { method: 'PUT', body: { playbook }, timeoutMs: 12_000, retries: 0 });
+}
+
+export async function deleteRule(id: number): Promise<{ ok: boolean }> {
+  return requestJson(`/rules/${id}`, { method: 'DELETE', timeoutMs: 10_000, retries: 0 });
 }

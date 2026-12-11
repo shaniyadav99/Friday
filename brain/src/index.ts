@@ -66,8 +66,46 @@ export default {
           if (!Array.isArray(b?.facts)) return json({ error: 'facts[] required' }, 400);
           return json(await brain.importFacts(b.facts));
         }
-        default:
+        case 'GET /mind':
+          return json(await brain.mind());
+        case 'POST /feedback': {
+          const b = await body<{ target_type?: string; target_id?: number; rating?: number; correction?: string }>(req);
+          if (!b?.target_type) return json({ error: 'target_type required' }, 400);
+          return json(
+            await brain.feedback({
+              target_type: String(b.target_type),
+              target_id: Number(b.target_id ?? 0),
+              rating: Number(b.rating ?? 0),
+              correction: typeof b.correction === 'string' ? b.correction : '',
+            }),
+          );
+        }
+        case 'GET /playbook':
+          return json(await brain.playbook());
+        case 'PUT /playbook': {
+          const b = await body<{ playbook?: string }>(req);
+          if (typeof b?.playbook !== 'string') return json({ error: 'playbook (string) required' }, 400);
+          return json(await brain.savePlaybook(b.playbook));
+        }
+        case 'GET /rules':
+          return json(await brain.rules());
+        default: {
+          // Routes with an id: DELETE /rules/:id, POST /questions/:id/answer, POST /observations/:id/dismiss, POST /loops/:id/close
+          const m = url.pathname.match(/^\/(rules|questions|observations|loops)\/(\d+)(?:\/(answer|dismiss|close|drop))?\/?$/);
+          if (m) {
+            const id = Number(m[2]);
+            const [, kind, , verb] = m;
+            if (req.method === 'DELETE' && kind === 'rules' && !verb) return json(await brain.removeRule(id));
+            if (req.method === 'POST' && kind === 'questions' && verb === 'answer') {
+              const b = await body<{ answer?: string }>(req);
+              if (!b?.answer) return json({ error: 'answer required' }, 400);
+              return json(await brain.answer(id, b.answer));
+            }
+            if (req.method === 'POST' && kind === 'observations' && verb === 'dismiss') return json(await brain.dismissObservation(id));
+            if (req.method === 'POST' && kind === 'loops' && (verb === 'close' || verb === 'drop')) return json(await brain.finishLoop(id, verb === 'drop'));
+          }
           return json({ error: 'not found' }, 404);
+        }
       }
     } catch (e) {
       console.error('[friday-brain]', (e as Error).message);

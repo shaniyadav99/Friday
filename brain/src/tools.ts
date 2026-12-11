@@ -4,6 +4,21 @@
 import type { DeviceAction, Env, ToolSchema } from './types';
 import type { Store } from './store';
 import { addFact, forgetFact, recall } from './memory';
+import {
+  addLoop,
+  addToPlaybook,
+  askLater,
+  closeLoop,
+  disableRule,
+  listRules,
+  nextRuleTime,
+  openLoops,
+  removeFromPlaybook,
+  saveRule,
+  validateRule,
+  type RuleAction,
+  type RuleTrigger,
+} from './training';
 import { computeRoutine, describeRoutine } from './routine';
 import { healthSeries, healthSummary, KNOWN_METRICS } from './health';
 import { readPage, webSearch } from './search';
@@ -15,7 +30,7 @@ export interface ToolContext {
   now: number;
   tz: string;
   /** Inserts a wakeup and re-arms the Durable Object alarm. Returns wakeup id. */
-  schedule: (at: number, kind: 'checkin' | 'reflect', agent: string, reason: string) => number;
+  schedule: (at: number, kind: 'checkin' | 'reflect' | 'rule', agent: string, reason: string) => number;
   /** Optional list of device actions requested during this turn for phone-side confirmation. */
   actions?: DeviceAction[];
 }
@@ -298,6 +313,113 @@ export const TOOLS: Record<string, Tool> = {
       ['metric'],
     ),
     run: (a, { store, now }) => healthSeries(store, String(a.metric), now, Math.min(24 * 30, Number(a.hours ?? 24) || 24)),
+  },
+
+  /* ------------------------------ training ------------------------------ */
+  learn_rule: {
+    schema: fn(
+      'learn_rule',
+      'Learn a standing rule the user teaches ("whenever/every time/always X, do Y", "never tell me about X"). ' +
+        'First call with confirmed=false to get a draft, read it back to the user in one sentence, and only after they agree call again with confirmed=true.',
+      {
+        text: str('The rule in plain language, e.g. "When Mom calls and I miss it, tell me immediately".'),
+        trigger: {
+          type: 'object',
+          description:
+            'When it fires. {"type":"event","event_type":"notification|call|app_open","app":"substring","person":"substring","direction":"incoming|outgoing|missed|answered","text_contains":"substring"} ' +
+            '| {"type":"time","local_time":"HH:MM","days":[0..6 Sun..Sat, empty=every day]} | {"type":"health","metric":"sleep_session|resting_heart_rate|spo2|steps|...","op":"<|>","value":number} | {"type":"routine","moment":"first_unlock"}',
+        },
+        action: {
+          type: 'object',
+          description:
+            'What to do. {"type":"notify|remind|start_task|ignore","message":"what to tell the user","agent":"companion|coach|teacher|researcher|health (start_task)","urgent":false}',
+        },
+        confirmed: { type: 'boolean', description: 'true only after the user agreed to the read-back.' },
+      },
+      ['text', 'trigger', 'action'],
+    ),
+    run: (a, { store, now, tz, schedule }) => {
+      const trigger = (a.trigger ?? {}) as RuleTrigger;
+      const action = (a.action ?? {}) as RuleAction;
+      const err = validateRule(trigger, action);
+      if (err) return { ok: false, error: err };
+      if (!a.confirmed) return { ok: true, draft: true, readBack: String(a.text), note: 'Read this back to the user and ask to confirm before saving.' };
+      const id = saveRule(store, String(a.text), trigger, action, now);
+      if (trigger.type === 'time') schedule(nextRuleTime(trigger, tz, now), 'rule', action.agent ?? 'companion', String(id));
+      return { ok: true, saved: true, id };
+    },
+  },
+  list_rules: {
+    schema: fn('list_rules', 'List the rules the user has taught you.', {}),
+    run: (_a, { store }) => listRules(store).map((r) => ({ id: r.id, text: r.text, fired: r.fired_count })),
+  },
+  disable_rule: {
+    schema: fn('disable_rule', 'Stop following a taught rule (user says to drop / change it).', { id: num('Rule id') }, ['id']),
+    run: (a, { store }) => {
+      disableRule(store, Number(a.id));
+      return { ok: true };
+    },
+  },
+  update_playbook: {
+    schema: fn(
+      'update_playbook',
+      'Update your playbook ("how to work with the user") when they tell you how they want you to behave, what matters, what to avoid.',
+      {
+        section: { type: 'string', enum: ['Priorities', 'How to talk to me', 'Do', "Don't", 'People', 'Work & learning style'] },
+        add: str('Short instruction to yourself to add.'),
+        remove: str('Text of an existing bullet to remove (substring).'),
+      },
+      ['section'],
+    ),
+    run: (a, { store }) => {
+      if (a.remove) removeFromPlaybook(store, String(a.remove));
+      if (a.add) addToPlaybook(store, String(a.section ?? 'Do'), String(a.add));
+      return { ok: true };
+    },
+  },
+  track_loop: {
+    schema: fn(
+      'track_loop',
+      'Track something in flight: the user promised to do something, someone is waiting for their reply, or a follow-up is needed.',
+      {
+        summary: str('What is pending, e.g. "Send Rahul the resume"'),
+        kind: { type: 'string', enum: ['todo', 'waiting_reply', 'follow_up', 'promise'] },
+        person: str('Person involved, if any'),
+        due_in_hours: num('Optional deadline in hours from now'),
+      },
+      ['summary'],
+    ),
+    run: (a, { store, now }) => ({
+      id: addLoop(
+        store,
+        String(a.summary ?? ''),
+        String(a.kind ?? 'todo'),
+        String(a.person ?? ''),
+        Number(a.due_in_hours) > 0 ? now + Number(a.due_in_hours) * HOUR : 0,
+        'chat',
+        now,
+      ),
+    }),
+  },
+  close_loop: {
+    schema: fn('close_loop', 'Mark an open loop done (or dropped).', { id: num('Loop id'), dropped: { type: 'boolean' } }, ['id']),
+    run: (a, { store }) => {
+      closeLoop(store, Number(a.id), a.dropped ? 'dropped' : 'done');
+      return { ok: true };
+    },
+  },
+  list_loops: {
+    schema: fn('list_loops', 'List open loops (pending promises, replies, follow-ups).', {}),
+    run: (_a, { store }) => openLoops(store, 20),
+  },
+  ask_later: {
+    schema: fn(
+      'ask_later',
+      'When you are unsure about something important about the user (who someone is, what they prefer, what is urgent), queue a question to ask them at a good moment instead of guessing.',
+      { question: str('The question'), why: str('Why you need to know'), topic: { type: 'string', enum: ['person', 'preference', 'routine', 'goal', 'context'] } },
+      ['question'],
+    ),
+    run: (a, { store, now }) => ({ id: askLater(store, String(a.question ?? ''), String(a.why ?? ''), String(a.topic ?? ''), now) }),
   },
 
   /* ------------------------------ phone device actions ------------------------------ */

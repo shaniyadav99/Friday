@@ -74,6 +74,8 @@ export interface ChatResult {
   reply: string;
   agent: AgentName;
   toolsUsed: string[];
+  /** Id of the assistant message — send it with POST /feedback. */
+  messageId?: number;
   actions?: DeviceAction[];
 }
 

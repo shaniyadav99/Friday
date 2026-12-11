@@ -1,0 +1,191 @@
+// Attention loop — FRIDAY is always thinking.
+// Every synced batch of phone events goes through:
+//   1. taught rules (deterministic, free)
+//   2. routine moments (first unlock of the day → morning briefing)
+//   3. one cheap LLM triage over what is left: ignore / observe / notify / open loop / ask to learn
+
+import type { AgentName, Env, PhoneEvent } from './types';
+import type { Store } from './store';
+import { complete, parseJsonLoose } from './llm';
+import { getProfile } from './memory';
+import {
+  askLater,
+  addLoop,
+  describeEvent,
+  eventMatches,
+  listRules,
+  logActivity,
+  markFired,
+  openLoops,
+  type Rule,
+} from './training';
+import { localParts, logicalDay } from './time';
+
+export interface Effects {
+  /** Tell the user (outbox + push). `urgent` may break quiet hours. */
+  notify: (title: string, body: string, priority: 'low' | 'normal' | 'high' | 'urgent', agent: string, urgent?: boolean) => Promise<void>;
+  /** Schedule FRIDAY to do something soon (runs an agent in the alarm loop). */
+  startTask: (agent: AgentName, reason: string, inMs?: number) => void;
+}
+
+const NOISE = /\b(otp|one[- ]time|verification code|passcode|cashback|% ?off|discount|sale|offer|deal|coupon|promo|recharge now|kyc|unsubscribe)\b/i;
+const UNLOCK = new Set(['unlock', 'user_present', 'screen_on']);
+
+export function addObservation(store: Store, summary: string, importance: number, source: string, now = Date.now()) {
+  return store.insert(
+    'INSERT INTO observations (ts, source, summary, importance) VALUES (?, ?, ?, ?)',
+    now,
+    source,
+    summary.trim().slice(0, 400),
+    Math.max(0, Math.min(5, Math.round(importance))),
+  );
+}
+
+export async function runRuleAction(store: Store, rule: Rule, context: string, fx: Effects, now = Date.now()) {
+  const a = rule.action;
+  markFired(store, rule.id, now);
+  const msg = (a.message?.trim() || rule.text) + (context ? ` — ${context}` : '');
+  switch (a.type) {
+    case 'ignore':
+      return;
+    case 'notify':
+    case 'remind':
+      await fx.notify('FRIDAY', msg, a.urgent ? 'high' : 'normal', 'rule', !!a.urgent);
+      break;
+    case 'start_task':
+      fx.startTask(a.agent ?? 'companion', `Taught rule #${rule.id} ("${rule.text}") fired. ${context}. Do what the rule asks.`);
+      break;
+  }
+  logActivity(store, 'rule', `Rule #${rule.id} fired: ${rule.text}${context ? ` (${context})` : ''}`, now);
+}
+
+interface TriageItem {
+  i: number;
+  importance?: number;
+  action?: 'ignore' | 'observe' | 'notify' | 'loop' | 'ask';
+  summary?: string;
+  person?: string;
+  question?: string;
+}
+
+export async function processEvents(
+  store: Store,
+  env: Env,
+  events: PhoneEvent[],
+  fx: Effects,
+  now: number,
+  tz: string,
+): Promise<{ ruled: number; triaged: number; observed: number }> {
+  const rules = listRules(store).filter((r) => r.trigger.type === 'event' || r.trigger.type === 'routine');
+  const suppressed = new Set<number>();
+  let ruled = 0;
+
+  // 1. Taught rules.
+  for (let i = 0; i < events.length; i++) {
+    for (const r of rules) {
+      if (r.trigger.type !== 'event' || !eventMatches(r.trigger, events[i])) continue;
+      suppressed.add(i); // handled by the rule (or ignored by it) — no double triage
+      await runRuleAction(store, r, describeEvent(events[i]), fx, now);
+      ruled++;
+    }
+  }
+
+  // 2. First unlock of the (logical) day → routine rules + morning briefing.
+  const unlock = events.find((e) => UNLOCK.has(e.type) && localParts(e.ts, tz).hour >= 5 && now - e.ts < 3 * 3_600_000);
+  if (unlock) {
+    const day = logicalDay(unlock.ts, tz);
+    if (store.getKV<string>('first_unlock_day', '') !== day) {
+      store.setKV('first_unlock_day', day);
+      for (const r of rules) if (r.trigger.type === 'routine' && r.trigger.moment === 'first_unlock') await runRuleAction(store, r, 'first unlock of the day', fx, now);
+      if (store.getKV<boolean>('morning_briefing', true)) {
+        fx.startTask(
+          'companion',
+          'Morning briefing on first unlock. Greet briefly, then: how they slept (health_summary), what needs them today (open loops, unread important things you noticed), ' +
+            'goals / due reviews for today, and ONE focus suggestion. 3–5 short sentences, spoken style.',
+          30_000,
+        );
+      }
+    }
+  }
+
+  // 3. LLM triage of what is left.
+  const candidates = events
+    .map((e, i) => ({ e, i }))
+    .filter(({ e, i }) => !suppressed.has(i) && (e.type === 'notification' || e.type === 'call'))
+    .filter(({ e }) => !NOISE.test(`${e.data?.title ?? ''} ${e.data?.text ?? ''}`))
+    .filter(({ e }) => !(e.type === 'call' && e.data?.direction === 'outgoing'))
+    .slice(-30);
+  if (!candidates.length) return { ruled, triaged: 0, observed: 0 };
+
+  const people = store.all<{ text: string }>("SELECT text FROM facts WHERE active = 1 AND kind = 'person' ORDER BY importance DESC LIMIT 25");
+  const goals = store.all<{ title: string }>("SELECT title FROM goals WHERE status = 'active' LIMIT 8");
+  const loops = openLoops(store, 8);
+  const recentObs = store.all<{ summary: string }>('SELECT summary FROM observations WHERE ts >= ? ORDER BY ts DESC LIMIT 10', now - 86_400_000);
+
+  let items: TriageItem[] = [];
+  try {
+    const { message } = await complete(env, {
+      tier: 'fast',
+      json: true,
+      temperature: 0,
+      maxTokens: 900,
+      messages: [
+        {
+          role: 'system',
+          content: `You are FRIDAY's attention filter for ${env.USER_NAME || 'the user'}. Decide what matters in new phone events.
+Return ONLY JSON: {"items":[{"i":<event index>,"importance":0-5,"action":"ignore|observe|notify|loop|ask","summary":"one line","person":"name if any","question":"only for ask"}]}
+- ignore: noise, routine chatter, things already known.
+- observe: worth remembering / showing in the feed (importance 2-3).
+- notify: needs the user soon (importance 4-5): family/VIP calling repeatedly, urgent words, deadlines, things tied to their goals.
+- loop: someone is waiting for a reply or the user must do something later (summary = what is pending).
+- ask: you cannot judge without knowing something about the user (e.g. who a frequent new contact is) — put the question in "question".
+Connect dots with earlier observations (e.g. same person calling and texting). Omit ignored items to save space.`,
+        },
+        {
+          role: 'user',
+          content: [
+            `About the user: ${getProfile(store).slice(0, 600) || '(still learning)'}`,
+            `Known people: ${people.map((p) => p.text).join('; ') || '(none yet)'}`,
+            `Goals: ${goals.map((g) => g.title).join('; ') || '(none)'}`,
+            `Open loops: ${loops.map((l) => l.summary).join('; ') || '(none)'}`,
+            `Earlier today: ${recentObs.map((o) => o.summary).join('; ') || '(nothing)'}`,
+            'New events:',
+            ...candidates.map(({ e, i }) => `${i}. ${describeEvent(e)}`),
+          ].join('\n'),
+        },
+      ],
+    });
+    items = parseJsonLoose<{ items?: TriageItem[] }>(message.content)?.items ?? [];
+  } catch (e) {
+    console.warn('[attention] triage failed', (e as Error).message);
+    return { ruled, triaged: 0, observed: 0 };
+  }
+
+  let observed = 0;
+  for (const it of items.slice(0, 15)) {
+    const summary = (it.summary ?? '').trim();
+    if (!summary || it.action === 'ignore') continue;
+    const importance = Number(it.importance ?? 2);
+    switch (it.action) {
+      case 'notify':
+        addObservation(store, summary, importance, 'attention', now);
+        await fx.notify('FRIDAY noticed', summary, importance >= 5 ? 'high' : 'normal', 'attention', importance >= 5);
+        observed++;
+        break;
+      case 'loop':
+        addLoop(store, summary, 'waiting_reply', it.person ?? '', 0, 'attention', now);
+        addObservation(store, summary, Math.max(importance, 3), 'attention', now);
+        observed++;
+        break;
+      case 'ask':
+        if (it.question) askLater(store, it.question, summary, it.person ? 'person' : 'context', now);
+        break;
+      default:
+        if (importance >= 2) {
+          addObservation(store, summary, importance, 'attention', now);
+          observed++;
+        }
+    }
+  }
+  return { ruled, triaged: candidates.length, observed };
+}
