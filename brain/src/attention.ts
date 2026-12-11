@@ -27,6 +27,8 @@ export interface Effects {
   notify: (title: string, body: string, priority: 'low' | 'normal' | 'high' | 'urgent', agent: string, urgent?: boolean) => Promise<void>;
   /** Schedule FRIDAY to do something soon (runs an agent in the alarm loop). */
   startTask: (agent: AgentName, reason: string, inMs?: number) => void;
+  /** Start a background task (task engine). */
+  task?: (kind: string, title: string, reason: string) => void;
 }
 
 const NOISE = /\b(otp|one[- ]time|verification code|passcode|cashback|% ?off|discount|sale|offer|deal|coupon|promo|recharge now|kyc|unsubscribe)\b/i;
@@ -109,12 +111,13 @@ export async function processEvents(
     if (store.getKV<string>('first_unlock_day', '') !== day) {
       store.setKV('first_unlock_day', day);
       for (const r of rules) if (r.trigger.type === 'routine' && r.trigger.moment === 'first_unlock') await runRuleAction(store, r, 'first unlock of the day', fx, now);
+      fx.task?.('plan_day', `Plan for ${day}`, 'first unlock of the day');
       if (store.getKV<boolean>('morning_briefing', true)) {
         fx.startTask(
           'companion',
           'Morning briefing on first unlock. Greet briefly, then: how they slept (health_summary), what needs them today (open loops, unread important things you noticed), ' +
-            'goals / due reviews for today, and ONE focus suggestion. 3–5 short sentences, spoken style.',
-          30_000,
+            "today's plan and its focus (get_plan), and ONE focus suggestion. 3–5 short sentences, spoken style.",
+          60_000,
         );
       }
     }

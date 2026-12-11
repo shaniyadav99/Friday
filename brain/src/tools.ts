@@ -19,6 +19,9 @@ import {
   type RuleAction,
   type RuleTrigger,
 } from './training';
+import { classForDeviceAction, getAutonomy, levelFor, setAutonomy } from './autonomy';
+import { createTask, listTasks, TASK_KINDS } from './tasks';
+import { addPlanItem, buildDayPlan, getPlan, planDay, setPlanStatus } from './plan';
 import { computeRoutine, describeRoutine } from './routine';
 import { healthSeries, healthSummary, KNOWN_METRICS } from './health';
 import { readPage, webSearch } from './search';
@@ -30,7 +33,7 @@ export interface ToolContext {
   now: number;
   tz: string;
   /** Inserts a wakeup and re-arms the Durable Object alarm. Returns wakeup id. */
-  schedule: (at: number, kind: 'checkin' | 'reflect' | 'rule', agent: string, reason: string) => number;
+  schedule: (at: number, kind: 'checkin' | 'reflect' | 'rule' | 'task', agent: string, reason: string) => number;
   /** Optional list of device actions requested during this turn for phone-side confirmation. */
   actions?: DeviceAction[];
 }
@@ -422,6 +425,97 @@ export const TOOLS: Record<string, Tool> = {
     run: (a, { store, now }) => ({ id: askLater(store, String(a.question ?? ''), String(a.why ?? ''), String(a.topic ?? ''), now) }),
   },
 
+  /* ------------------------------ tasks, plan, autonomy ------------------------------ */
+  start_task: {
+    schema: fn(
+      'start_task',
+      'Start work you do on your own in the background and report back when done: research (deep multi-source web research → report), ' +
+        'quiz_prep (quiz from due topics), plan_day (re-plan today), draft_replies (drafts for people waiting on the user), weekly_report, custom.',
+      {
+        kind: { type: 'string', enum: [...TASK_KINDS] },
+        title: str('Short title, e.g. "Best way to learn system design in 8 weeks"'),
+        question: str('For research: the exact question.'),
+        topic: str('For quiz_prep: optional single topic.'),
+        instruction: str('For custom: what to do.'),
+        why: str('Why this helps the user (shown to them).'),
+      },
+      ['kind', 'title'],
+    ),
+    run: (a, { store, now, schedule }) =>
+      createTask(
+        store,
+        { schedule },
+        {
+          kind: String(a.kind),
+          title: String(a.title ?? ''),
+          input: { question: a.question, topic: a.topic, instruction: a.instruction },
+          origin: 'user',
+          reason: String(a.why ?? ''),
+        },
+        now,
+      ),
+  },
+  list_tasks: {
+    schema: fn('list_tasks', 'Your recent and running background tasks with results.', {}),
+    run: (_a, { store }) => listTasks(store, 10).map((t) => ({ ...t, result: t.result.slice(0, 600) })),
+  },
+  get_plan: {
+    schema: fn('get_plan', "Today's plan (items with ids and status) and the focus of the day.", {}),
+    run: (_a, { store, now, tz }) => ({ day: planDay(now, tz), focus: store.getKV<string>('plan_focus', ''), items: getPlan(store, planDay(now, tz)) }),
+  },
+  update_plan_item: {
+    schema: fn(
+      'update_plan_item',
+      'Mark a plan item done / skipped / todo (e.g. during the evening review).',
+      { id: num('Plan item id'), status: { type: 'string', enum: ['done', 'skipped', 'todo'] } },
+      ['id', 'status'],
+    ),
+    run: (a, { store }) => {
+      setPlanStatus(store, Number(a.id), String(a.status) as 'done' | 'skipped' | 'todo');
+      return { ok: true };
+    },
+  },
+  add_plan_item: {
+    schema: fn(
+      'add_plan_item',
+      "Add something to today's (or tomorrow's) plan.",
+      { title: str('What to do'), at: str('Optional HH:MM'), tomorrow: { type: 'boolean' } },
+      ['title'],
+    ),
+    run: (a, { store, now, tz }) => ({
+      id: addPlanItem(store, planDay(a.tomorrow ? now + 24 * HOUR : now, tz), String(a.title ?? ''), 'user', 0, String(a.at ?? ''), now),
+    }),
+  },
+  replan_day: {
+    schema: fn('replan_day', "Rebuild today's plan now (keeps existing items, adds what is missing).", {}),
+    run: async (_a, { store, env, now, tz }) => {
+      const p = await buildDayPlan(store, env, now, tz, true);
+      return { focus: p.focus, items: p.items };
+    },
+  },
+  get_autonomy: {
+    schema: fn('get_autonomy', 'What you are allowed to do on your own (do / ask_first / never) per action class.', {}),
+    run: (_a, { store }) => getAutonomy(store),
+  },
+  set_autonomy: {
+    schema: fn(
+      'set_autonomy',
+      'Change what you may do on your own, ONLY when the user explicitly asks. Read the change back first (confirmed=false), apply after they agree (confirmed=true). ' +
+        'Messages/calls to other people can never be "do"; payments are always "never".',
+      {
+        action_class: { type: 'string', enum: ['research', 'notes', 'plans', 'quizzes', 'reminders', 'checkins', 'drafts', 'reports', 'message', 'reply', 'call', 'open_app', 'post'] },
+        level: { type: 'string', enum: ['do', 'ask_first', 'never'] },
+        confirmed: { type: 'boolean' },
+      },
+      ['action_class', 'level'],
+    ),
+    run: (a, { store, now }) => {
+      if (!a.confirmed) return { draft: true, readBack: `${a.action_class} → ${a.level}`, note: 'Confirm with the user before applying.' };
+      const err = setAutonomy(store, String(a.action_class), String(a.level), now);
+      return err ? { ok: false, error: err } : { ok: true };
+    },
+  },
+
   /* ------------------------------ phone device actions ------------------------------ */
   request_phone_action: {
     schema: fn(
@@ -438,6 +532,9 @@ export const TOOLS: Record<string, Tool> = {
       ['type'],
     ),
     run: (a, ctx) => {
+      if (levelFor(ctx.store, classForDeviceAction(String(a.type))) === 'never') {
+        return { queued: false, error: `The user told you never to do "${classForDeviceAction(String(a.type))}" — do not suggest it.` };
+      }
       const action: DeviceAction = {
         type: String(a.type) as DeviceAction['type'],
         ...(a.contact ? { contact: String(a.contact) } : {}),

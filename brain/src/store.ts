@@ -45,6 +45,7 @@ export class Store {
     if (version < 1) this.migrateV1();
     if (version < 2) this.migrateV2();
     if (version < 3) this.migrateV3();
+    if (version < 4) this.migrateV4();
   }
 
   private migrateV1() {
@@ -296,6 +297,65 @@ export class Store {
       CREATE INDEX IF NOT EXISTS idx_reachouts_pending ON reachouts (outcome, ts);
     `);
     this.setKV('schema_version', 3);
+  }
+
+  /** Step 3/4 — autonomous work: tasks, daily plan, mood log, LLM usage. */
+  private migrateV4() {
+    this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS tasks (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        kind TEXT NOT NULL,                     -- research | quiz_prep | plan_day | draft_replies | weekly_report | custom
+        title TEXT NOT NULL,
+        agent TEXT NOT NULL DEFAULT 'companion',
+        status TEXT NOT NULL DEFAULT 'queued',  -- queued | running | needs_user | done | failed | cancelled
+        origin TEXT NOT NULL DEFAULT 'user',    -- user | rule | attention | reflection | routine
+        reason TEXT NOT NULL DEFAULT '',
+        input TEXT NOT NULL DEFAULT '{}',
+        state TEXT NOT NULL DEFAULT '{}',       -- step bookkeeping
+        step INTEGER NOT NULL DEFAULT 0,
+        result TEXT NOT NULL DEFAULT '',
+        note_id INTEGER NOT NULL DEFAULT 0,
+        error TEXT NOT NULL DEFAULT ''
+      );
+      CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks (status, updated_at);
+
+      CREATE TABLE IF NOT EXISTS plan_items (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        day TEXT NOT NULL,                      -- logical day YYYY-MM-DD
+        title TEXT NOT NULL,
+        source TEXT NOT NULL DEFAULT '',        -- goal | review | loop | reminder | carryover | user | friday
+        ref_id INTEGER NOT NULL DEFAULT 0,
+        at TEXT NOT NULL DEFAULT '',            -- optional HH:MM
+        status TEXT NOT NULL DEFAULT 'todo',    -- todo | done | skipped | moved
+        created_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_plan_day ON plan_items (day, status);
+
+      CREATE TABLE IF NOT EXISTS mood_log (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        ts INTEGER NOT NULL,
+        day TEXT NOT NULL,
+        mood INTEGER NOT NULL,                  -- 1..5
+        energy INTEGER NOT NULL DEFAULT 0,      -- 0 unknown, 1..5
+        note TEXT NOT NULL DEFAULT '',
+        source TEXT NOT NULL DEFAULT 'user'     -- user | inferred
+      );
+      CREATE INDEX IF NOT EXISTS idx_mood_day ON mood_log (day);
+
+      CREATE TABLE IF NOT EXISTS llm_usage (
+        day TEXT NOT NULL,
+        provider TEXT NOT NULL,
+        model TEXT NOT NULL,
+        calls INTEGER NOT NULL DEFAULT 0,
+        failures INTEGER NOT NULL DEFAULT 0,
+        tokens INTEGER NOT NULL DEFAULT 0,
+        ms INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (day, provider, model)
+      );
+    `);
+    this.setKV('schema_version', 4);
   }
 
   private tableExists(name: string) {

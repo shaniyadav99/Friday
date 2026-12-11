@@ -21,11 +21,13 @@ interface Specialist {
 const COMMON = ['remember', 'recall', 'forget', 'get_routine', 'schedule_checkin', 'list_checkins', 'cancel_checkin'];
 /** Every specialist can be trained. */
 const TRAINING = ['learn_rule', 'list_rules', 'disable_rule', 'update_playbook', 'track_loop', 'close_loop', 'list_loops', 'ask_later'];
+/** Working on her own: background tasks, the daily plan, and the autonomy policy. */
+const WORK = ['start_task', 'list_tasks', 'get_plan', 'update_plan_item', 'add_plan_item', 'replan_day', 'get_autonomy', 'set_autonomy'];
 
 export const SPECIALISTS: Record<AgentName, Specialist> = {
   companion: {
     tier: 'smart',
-    tools: [...COMMON, ...TRAINING, 'list_goals', 'health_summary', 'recent_activity', 'web_search', 'request_phone_action'],
+    tools: [...COMMON, ...TRAINING, ...WORK, 'list_goals', 'health_summary', 'recent_activity', 'web_search', 'request_phone_action'],
     role:
       'You are in COMPANION mode: everyday conversation, quick questions, emotional support, "what did I miss", reminders. ' +
       'Notice patterns across their life (sleep, mood, goals, people) and connect dots. ' +
@@ -33,7 +35,7 @@ export const SPECIALISTS: Record<AgentName, Specialist> = {
   },
   coach: {
     tier: 'smart',
-    tools: [...COMMON, ...TRAINING, 'set_goal', 'update_goal', 'list_goals', 'health_summary'],
+    tools: [...COMMON, ...TRAINING, ...WORK, 'set_goal', 'update_goal', 'list_goals', 'health_summary'],
     role:
       'You are in COACH mode. Help the user set clear goals, break them into small daily actions, and keep them accountable. ' +
       'Be honest, not a cheerleader: if they are slipping, say so kindly and propose the smallest next step. ' +
@@ -41,7 +43,7 @@ export const SPECIALISTS: Record<AgentName, Specialist> = {
   },
   teacher: {
     tier: 'smart',
-    tools: [...COMMON, ...TRAINING, 'add_topic', 'review_topic', 'due_reviews', 'web_search', 'read_page'],
+    tools: [...COMMON, ...TRAINING, ...WORK, 'add_topic', 'review_topic', 'due_reviews', 'web_search', 'read_page'],
     role:
       'You are in TEACHER mode. Teach Socratically: find what they already know, explain with small concrete examples, then quiz. ' +
       'For coding / DSA practice problems give the approach and hints only — never the full solution or code skeleton unless they explicitly ask for it. ' +
@@ -49,14 +51,14 @@ export const SPECIALISTS: Record<AgentName, Specialist> = {
   },
   researcher: {
     tier: 'long',
-    tools: ['web_search', 'read_page', 'save_note', 'search_notes', 'remember', 'recall', 'schedule_checkin', ...TRAINING],
+    tools: ['web_search', 'read_page', 'save_note', 'search_notes', 'remember', 'recall', 'schedule_checkin', ...TRAINING, ...WORK],
     role:
       'You are in RESEARCHER mode. Investigate properly: search, read the best sources, cross-check, then answer with a clear conclusion first and sources after. ' +
       'Say what is uncertain. For bigger questions save a note with save_note so the user can read it later.',
   },
   health: {
     tier: 'smart',
-    tools: ['health_summary', 'health_series', 'recent_activity', 'remember', 'recall', 'get_routine', 'schedule_checkin', ...TRAINING],
+    tools: ['health_summary', 'health_series', 'recent_activity', 'remember', 'recall', 'get_routine', 'schedule_checkin', ...TRAINING, ...WORK],
     role:
       'You are in HEALTH mode. Read the wearable data, explain it simply, compare with the user\'s own baseline, and suggest practical habits (sleep, movement, water, stress). ' +
       'You are not a doctor: never diagnose; for worrying readings or symptoms advise seeing a doctor, and for emergencies (chest pain, breathlessness, fainting) tell them to get help immediately.',
@@ -151,6 +153,7 @@ export function buildSystemPrompt(store: Store, env: Env, agent: AgentName, quer
       'When they promise something or someone is waiting on them, use track_loop; close it when done. ' +
       'When you are unsure about something important, use ask_later instead of guessing. Mention what you learned when it is useful ("you told me … so I …").',
     'Proactivity: if a follow-up later would help (they have an exam, interview, workout, deadline), use schedule_checkin.',
+    'Initiative: for anything that needs real work (deep research, preparing a quiz, drafting replies, a weekly report), start_task and tell them you are on it — do not make them wait. Keep today\'s plan (get_plan / update_plan_item) in sync with what they tell you. Respect your autonomy policy.',
     '',
     SPECIALISTS[agent].role,
     '',

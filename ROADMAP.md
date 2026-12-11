@@ -107,10 +107,10 @@ working it feels like a chat app. They want a colleague they can train, who then
 - [ ] F0. Make the installed app work on device. Open Diagnostics first and use its report; plus `adb logcat`.
 - [ ] F6b. 👍/👎/Correct on assistant replies in the Chat/HUD screen (`chatWithBrain` now returns `messageId`; use `sendFeedback({target_type: 'chat', target_id})`).
 - [x] F3e. Onboarding **interview** (`brain/src/interview.ts`, `GET/POST /interview`, `src/components/Interview.tsx`, Mind card): 8 topics, ≤2 follow-ups each, pause/skip/resume, saves facts / goals / people (never-miss → rule) / playbook / explicit rules, writes the first profile summary. Text or keyboard-mic; questions spoken if voice replies are on. Tests: `brain/test/interview.test.ts`. *(written)*
-- [ ] F4. Autonomy policy table (internal = do, outward = ask_first, payments = never) + `activity_log` for every autonomous action.
-- [ ] F5. Task engine (`tasks` table, chained alarms or Workflows): research, quiz prep, day plan, draft replies — results into Mind.
-- [ ] F7 (rest). Evening review conversation at a learned free time.
-- [ ] F8. Daily plan (`plan_items`), adjusted when things slip.
+- [x] F4. *(written)* Autonomy policy (`brain/src/autonomy.ts`, `GET/PUT /autonomy`, `get_autonomy` / `set_autonomy` tools with read-back): internal classes do/ask_first/never, outward max ask_first, payments never; enforced in `request_phone_action` and the task engine; every autonomous action logged.
+- [x] F5. *(written)* Task engine (`brain/src/tasks.ts`, `GET/POST /tasks`, `/tasks/:id/approve|cancel`, `start_task` tool): one step per alarm; research (plan → search+read per query → synthesize → note, = D3), quiz_prep, plan_day, draft_replies, weekly_report, custom. Mind: Working on / Needs you approvals / Done for you with reader (quiz with hints + reveal, drafts with confirm-then-send).
+- [x] F7. *(written)* Evening review self-scheduled daily at a learned evening hour (else 21:30): marks plan items, logs mood, adds tomorrow's items.
+- [x] F8. *(written)* Daily plan (`brain/src/plan.ts`, `GET/POST /plan`, `/plan/:id/done|skip|todo`, plan tools): built on first unlock from goals, reviews, loops, reminders, sleep, mood; rule-based fallback without AI; unfinished items carry over; Mind "Today" checklist with focus, add, re-plan, 7-day completion.
 - [ ] F3d. Skills (taught multi-step procedures).
 - [ ] F9. Colleague voice tuning from real conversations.
 - [ ] F10. Training evals in `brain/evals/` (teach rule → trigger → assert; correction → assert playbook/fact) + trend metrics.

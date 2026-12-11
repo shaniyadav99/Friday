@@ -13,6 +13,9 @@ import { reflect } from './reflect';
 import { addObservation, processEvents, runRuleAction, type Effects } from './attention';
 import { buildMind } from './mind';
 import { interviewState, interviewStep, publicView } from './interview';
+import { getAutonomy, setAutonomy } from './autonomy';
+import { approveTask, cancelTask, createTask, listTasks, runTaskStep } from './tasks';
+import { addPlanItem, buildDayPlan, getPlan, planDay, setPlanStatus } from './plan';
 import { labelObservation, modelStats } from './ml/learn';
 import { observePerson } from './ml/people';
 import { betterTime, expireReachouts, recordEngagement, recordReachout } from './ml/timing';
@@ -30,7 +33,7 @@ import {
   setPlaybook,
 } from './training';
 import type { ToolContext } from './tools';
-import { fmtLocal, nextLocalTime } from './time';
+import { fmtLocal, logicalDay, nextLocalTime } from './time';
 
 /** Events that mean the user themself is active (notifications alone do not). */
 const USER_ACTIVE = new Set(['screen_on', 'unlock', 'app_open', 'user_present', 'typing', 'voice_command']);
@@ -66,7 +69,7 @@ export class FridayBrain extends DurableObject<Env> {
 
   /* ------------------------------ scheduling ------------------------------ */
 
-  private schedule(at: number, kind: 'checkin' | 'reflect' | 'rule', agent: string, reason: string) {
+  private schedule(at: number, kind: 'checkin' | 'reflect' | 'rule' | 'task', agent: string, reason: string) {
     const id = this.store.insert(
       'INSERT INTO wakeups (at, kind, agent, reason, created_at) VALUES (?, ?, ?, ?, ?)',
       Math.round(at),
@@ -92,6 +95,7 @@ export class FridayBrain extends DurableObject<Env> {
 
   /** Make sure the nightly reflection is always on the calendar, timed to the learned bedtime. */
   private ensureReflection(now: number) {
+    this.ensureEvening(now);
     const has = this.store.first("SELECT id FROM wakeups WHERE status = 'pending' AND kind = 'reflect'");
     if (has) return;
     const routine = computeRoutine(this.store, this.tz, now);
@@ -136,7 +140,39 @@ export class FridayBrain extends DurableObject<Env> {
       startTask: (agent, reason, inMs = 5_000) => {
         this.schedule(now + inMs, 'checkin', agent, reason);
       },
+      task: (kind, title, reason) => {
+        createTask(this.store, { schedule: (a, k, ag, r) => this.schedule(a, k, ag, r) }, { kind, title, origin: 'routine', reason }, now);
+      },
     };
+  }
+
+  private taskHooks(now: number) {
+    return {
+      schedule: (at: number, kind: 'checkin' | 'reflect' | 'rule' | 'task', agent: string, reason: string) => this.schedule(at, kind, agent, reason),
+      notify: (title: string, body: string) => this.effects(now).notify(title, body, 'normal', 'task', false),
+      observe: (summary: string, importance: number) => {
+        addObservation(this.store, summary, importance, 'task', now);
+      },
+    };
+  }
+
+  /** Evening review (F7): once a day at a time they are usually free in the evening (learned), else 21:00. */
+  private ensureEvening(now: number) {
+    const pending = this.store.first("SELECT id FROM wakeups WHERE status = 'pending' AND kind = 'checkin' AND reason LIKE '[evening]%'");
+    if (pending) return;
+    const routine = computeRoutine(this.store, this.tz, now);
+    const hour = routine.bestTalkHours.find((h) => h >= 18 && h <= 22) ?? 21;
+    const at = nextLocalTime(`${String(hour).padStart(2, '0')}:30`, this.tz, now);
+    const day = logicalDay(at, this.tz);
+    if (this.store.getKV<string>('evening_day', '') === day || isLikelyAsleep(routine, at, this.tz)) return;
+    this.store.setKV('evening_day', day);
+    this.schedule(
+      at,
+      'checkin',
+      'coach',
+      '[evening] Evening review. Open warmly in 1–2 lines: ask how the day went and what got done (use get_plan and name the items), ' +
+        'and how they feel (1–5). When they answer: mark plan items with update_plan_item, log mood with log_mood, add tomorrow items with add_plan_item (tomorrow=true). Keep it short.',
+    );
   }
 
   /* ------------------------------ RPC: called from the Worker ------------------------------ */
@@ -256,6 +292,56 @@ export class FridayBrain extends DurableObject<Env> {
     return interviewStep(this.store, this.env, action, text);
   }
 
+  /* ------------------------------ tasks, plan, autonomy ------------------------------ */
+
+  async tasks() {
+    return { tasks: listTasks(this.store, 30) };
+  }
+
+  async newTask(t: { kind: string; title: string; input?: Record<string, unknown> }) {
+    recordEngagement(this.store, Date.now());
+    return createTask(this.store, this.taskHooks(Date.now()), { ...t, origin: 'user' });
+  }
+
+  async approve(id: number) {
+    return approveTask(this.store, this.taskHooks(Date.now()), id);
+  }
+
+  async cancel(id: number) {
+    return cancelTask(this.store, id);
+  }
+
+  async plan() {
+    const now = Date.now();
+    const day = planDay(now, this.tz);
+    return { day, focus: this.store.getKV<string>('plan_focus', ''), items: getPlan(this.store, day) };
+  }
+
+  async replan() {
+    const now = Date.now();
+    return buildDayPlan(this.store, this.env, now, this.tz, true);
+  }
+
+  async addToPlan(title: string, at = '') {
+    const now = Date.now();
+    return { id: addPlanItem(this.store, planDay(now, this.tz), title, 'user', 0, at, now) };
+  }
+
+  async setPlanItem(id: number, status: 'todo' | 'done' | 'skipped') {
+    recordEngagement(this.store, Date.now());
+    setPlanStatus(this.store, id, status);
+    return { ok: true };
+  }
+
+  async autonomy() {
+    return { autonomy: getAutonomy(this.store) };
+  }
+
+  async updateAutonomy(cls: string, level: string) {
+    const err = setAutonomy(this.store, cls, level);
+    return err ? { ok: false, error: err } : { ok: true, autonomy: getAutonomy(this.store) };
+  }
+
   async interviewStatus() {
     return publicView(interviewState(this.store));
   }
@@ -333,6 +419,16 @@ export class FridayBrain extends DurableObject<Env> {
         if (w.kind === 'reflect') {
           await reflect(this.toolCtx(now));
           this.store.run("UPDATE wakeups SET status = 'done' WHERE id = ?", w.id);
+          continue;
+        }
+
+        if (w.kind === 'task') {
+          this.store.run("UPDATE wakeups SET status = 'done' WHERE id = ?", w.id);
+          const ctx = this.toolCtx(now);
+          await runTaskStep(this.store, this.env, ctx, this.taskHooks(now), Number(w.reason), async (agent, text) => {
+            const r = await runAgent({ agent: (agent in SPECIALISTS ? agent : 'companion') as AgentName, userText: text, ctx, historyTurns: 4 });
+            return r.reply;
+          });
           continue;
         }
 

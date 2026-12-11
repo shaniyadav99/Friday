@@ -1,7 +1,7 @@
 // Building blocks for the Mind screen: section, card, feedback row (👍 / 👎 / Correct) and the correction sheet.
 
 import { useState, type ReactNode } from 'react';
-import { ActivityIndicator, Modal, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { sendFeedback, type FeedbackTarget } from '../lib/brain';
 import type { Theme } from '../lib/theme';
 
@@ -159,6 +159,28 @@ export function TextSheet({
             <SmallButton t={t} label={submitLabel} primary onPress={() => text.trim() && onSubmit(text.trim())} />
           </View>
         </View>
+      </View>
+    </Modal>
+  );
+}
+
+/** Full-screen reader for task results (research reports, quizzes, drafts, weekly report). */
+export function ReadSheet({ t, title, body, onClose, children }: { t: Theme; title: string; body?: string; onClose: () => void; children?: ReactNode }) {
+  return (
+    <Modal visible animationType="slide" onRequestClose={onClose}>
+      <View style={{ flex: 1, backgroundColor: t.bg, paddingTop: 48 }}>
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 18, alignItems: 'center' }}>
+          <Text style={{ color: t.text, fontSize: 20, fontWeight: '800', flex: 1 }} numberOfLines={2}>
+            {title}
+          </Text>
+          <Pressable onPress={onClose} hitSlop={10} accessibilityRole="button">
+            <Text style={{ color: t.accent, fontSize: 16 }}>Close</Text>
+          </Pressable>
+        </View>
+        <ScrollView contentContainerStyle={{ padding: 18, paddingBottom: 60 }}>
+          {body ? <Text style={{ color: t.text, fontSize: 15, lineHeight: 22 }} selectable>{body}</Text> : null}
+          {children}
+        </ScrollView>
       </View>
     </Modal>
   );

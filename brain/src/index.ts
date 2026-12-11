@@ -76,6 +76,28 @@ export default {
           }
           return json(await brain.interview(action, typeof b?.text === 'string' ? b.text : ''));
         }
+        case 'GET /tasks':
+          return json(await brain.tasks());
+        case 'POST /tasks': {
+          const b = await body<{ kind?: string; title?: string; input?: Record<string, unknown> }>(req);
+          if (!b?.kind || !b.title) return json({ error: 'kind and title required' }, 400);
+          return json(await brain.newTask({ kind: b.kind, title: b.title, input: b.input }));
+        }
+        case 'GET /plan':
+          return json(await brain.plan());
+        case 'POST /plan': {
+          const b = await body<{ title?: string; at?: string; replan?: boolean }>(req);
+          if (b?.replan) return json(await brain.replan());
+          if (!b?.title) return json({ error: 'title required (or replan: true)' }, 400);
+          return json(await brain.addToPlan(b.title, b.at ?? ''));
+        }
+        case 'GET /autonomy':
+          return json(await brain.autonomy());
+        case 'PUT /autonomy': {
+          const b = await body<{ class?: string; level?: string }>(req);
+          if (!b?.class || !b.level) return json({ error: 'class and level required' }, 400);
+          return json(await brain.updateAutonomy(b.class, b.level));
+        }
         case 'GET /mind':
           return json(await brain.mind());
         case 'POST /feedback': {
@@ -101,7 +123,7 @@ export default {
           return json(await brain.rules());
         default: {
           // Routes with an id: DELETE /rules/:id, POST /questions/:id/answer, POST /observations/:id/dismiss, POST /loops/:id/close
-          const m = url.pathname.match(/^\/(rules|questions|observations|loops)\/(\d+)(?:\/(answer|dismiss|close|drop))?\/?$/);
+          const m = url.pathname.match(/^\/(rules|questions|observations|loops|tasks|plan)\/(\d+)(?:\/(answer|dismiss|close|drop|approve|cancel|done|skip|todo))?\/?$/);
           if (m) {
             const id = Number(m[2]);
             const [, kind, , verb] = m;
@@ -113,6 +135,11 @@ export default {
             }
             if (req.method === 'POST' && kind === 'observations' && verb === 'dismiss') return json(await brain.dismissObservation(id));
             if (req.method === 'POST' && kind === 'loops' && (verb === 'close' || verb === 'drop')) return json(await brain.finishLoop(id, verb === 'drop'));
+            if (req.method === 'POST' && kind === 'tasks' && verb === 'approve') return json(await brain.approve(id));
+            if (req.method === 'POST' && kind === 'tasks' && verb === 'cancel') return json(await brain.cancel(id));
+            if (req.method === 'POST' && kind === 'plan' && (verb === 'done' || verb === 'skip' || verb === 'todo')) {
+              return json(await brain.setPlanItem(id, verb === 'skip' ? 'skipped' : verb));
+            }
           }
           return json({ error: 'not found' }, 404);
         }

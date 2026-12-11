@@ -126,7 +126,7 @@ describe('FridayBrain Worker + Durable Object integration', () => {
       const a = await state.storage.getAlarm();
       expect(a).not.toBeNull();
       // Make the checkin immediately due.
-      state.storage.sql.exec("UPDATE wakeups SET at = ? WHERE kind = 'checkin'", now - 1_000);
+      state.storage.sql.exec("UPDATE wakeups SET at = ? WHERE kind = 'checkin' AND reason NOT LIKE '[evening]%'", now - 1_000);
       // Seed 7 days of wearable sleep ending 2h before `now` (length 7h),
       // so both weekday and weekend routines consider `now` to be awake.
       const wakeTs = now - 2 * 3_600_000;
@@ -184,7 +184,7 @@ describe('FridayBrain Worker + Durable Object integration', () => {
     expect(fetchSpy).not.toHaveBeenCalled();
 
     const postponedAt = await runInDurableObject(stub, async (_instance, state) => {
-      const rows = state.storage.sql.exec<{ at: number; status: string }>("SELECT at, status FROM wakeups WHERE kind = 'checkin'").toArray();
+      const rows = state.storage.sql.exec<{ at: number; status: string }>("SELECT at, status FROM wakeups WHERE kind = 'checkin' AND reason NOT LIKE '[evening]%'").toArray();
       expect(rows.length).toBe(1);
       expect(rows[0].status).toBe('pending');
       return rows[0].at;

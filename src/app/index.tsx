@@ -6,11 +6,18 @@ import { Alert, Pressable, RefreshControl, ScrollView, Text, View } from 'react-
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useFocusEffect } from 'expo-router';
 import { OnboardingFlow } from '../components/OnboardingFlow';
-import { Card, FeedbackRow, Section, SmallButton, TextSheet } from '../components/MindCards';
+import { Card, FeedbackRow, ReadSheet, Section, SmallButton, TextSheet } from '../components/MindCards';
+import { useSQLiteContext } from 'expo-sqlite';
+import { executeBrainAction } from '../lib/deviceActions';
 import { InterviewSheet } from '../components/Interview';
 import {
+  addPlanItem,
   answerBrainQuestion,
+  approveTask,
+  cancelTask,
   closeLoop,
+  replanToday,
+  setPlanItem,
   deleteRule,
   dismissObservation,
   getMind,
@@ -34,6 +41,9 @@ export default function MindScreen() {
   const [answering, setAnswering] = useState<MindQuestion | null>(null);
   const [editingPlaybook, setEditingPlaybook] = useState(false);
   const [interviewOpen, setInterviewOpen] = useState(false);
+  const [reading, setReading] = useState<{ id: number; kind: string; title: string; result: string } | null>(null);
+  const [addingPlan, setAddingPlan] = useState(false);
+  const db = useSQLiteContext();
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -154,7 +164,59 @@ export default function MindScreen() {
               </Section>
             ) : null}
 
-            <Section t={t} title="Needs you" count={mind.needsYou.questions.length + mind.needsYou.loops.length}>
+            {mind.today ? (
+              <Section t={t} title="Today" count={mind.today.items.length}>
+                {mind.today.focus ? (
+                  <Card t={t} accent>
+                    <Text style={muted}>Focus</Text>
+                    <Text style={[body, { marginTop: 4, fontWeight: '600' }]}>{mind.today.focus}</Text>
+                  </Card>
+                ) : null}
+                {mind.today.items.map((it) => {
+                  const done = it.status === 'done';
+                  return (
+                    <Pressable
+                      key={it.id}
+                      onPress={() => act(() => setPlanItem(it.id, done ? 'todo' : 'done'), done ? 'Marked not done.' : 'Nice — done ✓')}
+                      onLongPress={() => act(() => setPlanItem(it.id, 'skip'), 'Skipped for today.')}
+                      accessibilityRole="checkbox"
+                      accessibilityState={{ checked: done }}
+                      style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 8 }}
+                    >
+                      <Text style={{ color: done ? t.accent : t.muted, fontSize: 18, width: 28 }}>{done ? '☑' : it.status === 'skipped' ? '⤼' : '☐'}</Text>
+                      <Text style={[body, { flex: 1, textDecorationLine: done ? 'line-through' : 'none', opacity: done || it.status === 'skipped' ? 0.6 : 1 }]}>
+                        {it.at ? `${it.at}  ` : ''}
+                        {it.title}
+                      </Text>
+                      {it.source === 'carryover' ? <Text style={muted}>from yesterday</Text> : null}
+                    </Pressable>
+                  );
+                })}
+                {!mind.today.items.length ? <Empty t={t} text="No plan yet — she plans your day on your first unlock in the morning." /> : null}
+                <View style={{ flexDirection: 'row' }}>
+                  <SmallButton t={t} label="Add" onPress={() => setAddingPlan(true)} />
+                  <SmallButton t={t} label="Re-plan" onPress={() => act(() => replanToday(), 'Re-planned today.')} />
+                </View>
+                {mind.today.week.total ? (
+                  <Text style={[muted, { marginTop: 6 }]}>
+                    Last 7 days: {mind.today.week.done}/{mind.today.week.total} done{mind.today.week.rate != null ? ` (${mind.today.week.rate}%)` : ''}
+                  </Text>
+                ) : null}
+              </Section>
+            ) : null}
+
+            <Section t={t} title="Needs you" count={mind.needsYou.questions.length + mind.needsYou.loops.length + (mind.needsYou.approvals?.length ?? 0)}>
+              {(mind.needsYou.approvals ?? []).map((a) => (
+                <Card key={`ap${a.id}`} t={t} accent>
+                  <Text style={muted}>She wants to do this on her own</Text>
+                  <Text style={[body, { marginTop: 4 }]}>{a.title}</Text>
+                  {a.reason ? <Text style={[muted, { marginTop: 4 }]}>Why: {a.reason}</Text> : null}
+                  <View style={{ flexDirection: 'row' }}>
+                    <SmallButton t={t} label="Go ahead" primary onPress={() => act(() => approveTask(a.id), 'On it.')} />
+                    <SmallButton t={t} label="No" onPress={() => act(() => cancelTask(a.id), 'Cancelled.')} />
+                  </View>
+                </Card>
+              ))}
               {mind.needsYou.questions.map((q) => (
                 <Card key={`q${q.id}`} t={t} accent>
                   <Text style={muted}>FRIDAY wants to learn</Text>
@@ -175,7 +237,9 @@ export default function MindScreen() {
                   </View>
                 </Card>
               ))}
-              {!mind.needsYou.questions.length && !mind.needsYou.loops.length ? <Empty t={t} text="Nothing waiting on you." /> : null}
+              {!mind.needsYou.questions.length && !mind.needsYou.loops.length && !mind.needsYou.approvals?.length ? (
+                <Empty t={t} text="Nothing waiting on you." />
+              ) : null}
             </Section>
 
             <Section t={t} title="Noticed" count={mind.noticed.length}>
@@ -195,6 +259,15 @@ export default function MindScreen() {
             </Section>
 
             <Section t={t} title="Done for you">
+              {(mind.doneForYou.tasks ?? []).map((tk) => (
+                <Card key={`tk${tk.id}`} t={t}>
+                  <Text style={muted}>
+                    {tk.when} · {tk.kind.replace('_', ' ')}
+                  </Text>
+                  <Text style={[body, { marginTop: 4, fontWeight: '600' }]}>{tk.title}</Text>
+                  <SmallButton t={t} label="Open" primary onPress={() => setReading(tk)} />
+                </Card>
+              ))}
               {mind.doneForYou.messages.map((m) => (
                 <Card key={`m${m.id}`} t={t}>
                   <Text style={muted}>
@@ -308,6 +381,25 @@ export default function MindScreen() {
         <Text style={{ color: '#fff', fontWeight: '700', fontSize: 15 }}>Talk to FRIDAY</Text>
       </Pressable>
 
+      {reading ? <TaskResult t={t} task={reading} onClose={() => setReading(null)} onSend={(person, text) => {
+        Alert.alert(`Send to ${person}?`, text, [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Send', onPress: () => act(() => executeBrainAction(db, { type: 'send_whatsapp', contact: person, message: text }), `Opening WhatsApp for ${person}…`) },
+        ]);
+      }} /> : null}
+      <TextSheet
+        t={t}
+        visible={addingPlan}
+        title="Add to today"
+        hint="e.g. “Call the bank 4pm” or “30 min DSA”"
+        submitLabel="Add"
+        onCancel={() => setAddingPlan(false)}
+        onSubmit={(text) => {
+          setAddingPlan(false);
+          const m = text.match(/\b(\d{1,2}):(\d{2})\b/);
+          act(() => addPlanItem(text, m ? `${m[1].padStart(2, '0')}:${m[2]}` : ''), 'Added.');
+        }}
+      />
       <InterviewSheet
         t={t}
         visible={interviewOpen}
@@ -345,6 +437,63 @@ export default function MindScreen() {
         }}
       />
     </SafeAreaView>
+  );
+}
+
+function TaskResult({
+  t,
+  task,
+  onClose,
+  onSend,
+}: {
+  t: Theme;
+  task: { kind: string; title: string; result: string };
+  onClose: () => void;
+  onSend: (person: string, text: string) => void;
+}) {
+  const [revealed, setRevealed] = useState<Record<number, boolean>>({});
+  let parsed: { questions?: { topic?: string; q: string; hint?: string; answer?: string }[]; drafts?: { person: string; draft: string }[]; focus?: string; items?: string[] } | null = null;
+  try {
+    parsed = task.result.trim().startsWith('{') ? JSON.parse(task.result) : null;
+  } catch {}
+  const text = { color: t.text, fontSize: 15, lineHeight: 22 } as const;
+  return (
+    <ReadSheet t={t} title={task.title} body={parsed ? undefined : task.result} onClose={onClose}>
+      {parsed?.questions?.map((q, i) => (
+        <Card key={i} t={t}>
+          {q.topic ? <Text style={{ color: t.muted, fontSize: 12 }}>{q.topic}</Text> : null}
+          <Text style={[text, { marginTop: 4 }]}>
+            {i + 1}. {q.q}
+          </Text>
+          {revealed[i] ? (
+            <Text style={[text, { color: t.accent, marginTop: 6 }]}>{q.answer}</Text>
+          ) : (
+            <View style={{ flexDirection: 'row' }}>
+              {q.hint ? <SmallButton t={t} label="Hint" onPress={() => Alert.alert('Hint', q.hint!)} /> : null}
+              <SmallButton t={t} label="Show answer" onPress={() => setRevealed((r) => ({ ...r, [i]: true }))} />
+            </View>
+          )}
+        </Card>
+      ))}
+      {parsed?.drafts?.map((d, i) => (
+        <Card key={i} t={t}>
+          <Text style={{ color: t.muted, fontSize: 12 }}>To {d.person}</Text>
+          <Text style={[text, { marginTop: 4 }]}>{d.draft}</Text>
+          <SmallButton t={t} label="Send via WhatsApp" primary onPress={() => onSend(d.person, d.draft)} />
+        </Card>
+      ))}
+      {parsed?.drafts && !parsed.drafts.length ? <Text style={text}>Nobody is waiting on a reply.</Text> : null}
+      {parsed?.focus || parsed?.items ? (
+        <>
+          {parsed.focus ? <Text style={[text, { fontWeight: '700' }]}>{parsed.focus}</Text> : null}
+          {parsed.items?.map((it, i) => (
+            <Text key={i} style={[text, { marginTop: 6 }]}>
+              • {it}
+            </Text>
+          ))}
+        </>
+      ) : null}
+    </ReadSheet>
   );
 }
 

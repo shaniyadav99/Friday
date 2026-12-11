@@ -346,10 +346,12 @@ export type BrainMind = {
   interview?: { status: 'not_started' | 'in_progress' | 'paused' | 'done'; topic: string; progress: { index: number; total: number }; saved: number };
   now: string;
   status: 'idle' | 'working';
-  working: { id: number; agent: string; what: string }[];
-  needsYou: { questions: MindQuestion[]; loops: MindLoop[] };
+  working: { id: number; agent: string; what: string; taskId?: number }[];
+  needsYou: { questions: MindQuestion[]; loops: MindLoop[]; approvals?: { id: number; kind: string; title: string; reason: string }[] };
+  today?: { day: string; focus: string; items: PlanItem[]; week: { total: number; done: number; rate: number | null } };
   noticed: MindObservation[];
   doneForYou: {
+    tasks?: { id: number; kind: string; title: string; result: string; noteId: number; when: string }[];
     messages: MindMessage[];
     notes: { id: number; ts: number; title: string; when: string }[];
     activity: MindActivity[];
@@ -368,6 +370,7 @@ export type BrainMind = {
     openQuestions: number;
     routineConfidence: string;
     playbook: string;
+    autonomy?: Record<string, AutonomyLevel>;
     /** FRIDAY's own ML models (no LLM): they learn from your feedback and behaviour. */
     models?: {
       importance: { examples: number; labelled: number; learnedFrom: number; accuracy: number; mode: 'learning' | 'active' };
@@ -434,4 +437,38 @@ export async function interviewAction(
   text = '',
 ): Promise<InterviewView> {
   return requestJson('/interview', { method: 'POST', body: { action, text }, timeoutMs: 45_000, retries: 0 });
+}
+
+/* ------------------------------ tasks, plan, autonomy (step 3) ------------------------------ */
+
+export type PlanItem = { id: number; day: string; title: string; source: string; ref_id: number; at: string; status: 'todo' | 'done' | 'skipped' | 'moved' };
+export type TaskKind = 'research' | 'quiz_prep' | 'plan_day' | 'draft_replies' | 'weekly_report' | 'custom';
+export type AutonomyLevel = 'do' | 'ask_first' | 'never';
+
+export async function setPlanItem(id: number, status: 'done' | 'skip' | 'todo'): Promise<{ ok: boolean }> {
+  return requestJson(`/plan/${id}/${status}`, { method: 'POST', timeoutMs: 10_000, retries: 0 });
+}
+
+export async function addPlanItem(title: string, at = ''): Promise<{ id: number }> {
+  return requestJson('/plan', { method: 'POST', body: { title, at }, timeoutMs: 10_000, retries: 0 });
+}
+
+export async function replanToday(): Promise<{ focus: string; items: PlanItem[] }> {
+  return requestJson('/plan', { method: 'POST', body: { replan: true }, timeoutMs: 45_000, retries: 0 });
+}
+
+export async function startTask(kind: TaskKind, title: string, input: Record<string, unknown> = {}): Promise<{ id: number; status: string; error?: string }> {
+  return requestJson('/tasks', { method: 'POST', body: { kind, title, input }, timeoutMs: 12_000, retries: 0 });
+}
+
+export async function approveTask(id: number): Promise<{ ok: boolean }> {
+  return requestJson(`/tasks/${id}/approve`, { method: 'POST', timeoutMs: 10_000, retries: 0 });
+}
+
+export async function cancelTask(id: number): Promise<{ ok: boolean }> {
+  return requestJson(`/tasks/${id}/cancel`, { method: 'POST', timeoutMs: 10_000, retries: 0 });
+}
+
+export async function setAutonomyLevel(cls: string, level: AutonomyLevel): Promise<{ ok: boolean; error?: string }> {
+  return requestJson('/autonomy', { method: 'PUT', body: { class: cls, level }, timeoutMs: 10_000, retries: 0 });
 }
