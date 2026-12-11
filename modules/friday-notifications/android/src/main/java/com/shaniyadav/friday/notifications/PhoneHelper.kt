@@ -456,6 +456,113 @@ object PhoneHelper {
     nm.notify(notifId, notification)
   }
 
+  fun postBrainOutboxNotification(ctx: Context, notifId: Int, title: String, body: String, urgent: Boolean = false) {
+    val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+    val channelId = if (urgent) "friday_brain_urgent" else REMINDER_CHANNEL_ID
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      val channel = NotificationChannel(
+        channelId,
+        if (urgent) "FRIDAY Urgent Alerts" else "FRIDAY Reminders",
+        NotificationManager.IMPORTANCE_HIGH,
+      ).apply {
+        description = "Proactive messages and health alerts from FRIDAY Brain"
+      }
+      nm.createNotificationChannel(channel)
+    }
+    val launchIntent = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)
+    val contentIntent = launchIntent?.let {
+      android.app.PendingIntent.getActivity(
+        ctx,
+        notifId,
+        it,
+        android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE,
+      )
+    }
+    val notification = NotificationCompat.Builder(ctx, channelId)
+      .setSmallIcon(ctx.applicationInfo.icon)
+      .setContentTitle(title)
+      .setContentText(body)
+      .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+      .setPriority(if (urgent) NotificationCompat.PRIORITY_MAX else NotificationCompat.PRIORITY_HIGH)
+      .setAutoCancel(true)
+      .apply { if (contentIntent != null) setContentIntent(contentIntent) }
+      .build()
+    nm.notify(notifId, notification)
+  }
+
+  fun hasUsageStatsPermission(ctx: Context): Boolean {
+    return try {
+      val appOps = ctx.getSystemService(Context.APP_OPS_SERVICE) as android.app.AppOpsManager
+      val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        appOps.unsafeCheckOpNoThrow(
+          android.app.AppOpsManager.OPSTR_GET_USAGE_STATS,
+          android.os.Process.myUid(),
+          ctx.packageName,
+        )
+      } else {
+        @Suppress("DEPRECATION")
+        appOps.checkOpNoThrow(
+          android.app.AppOpsManager.OPSTR_GET_USAGE_STATS,
+          android.os.Process.myUid(),
+          ctx.packageName,
+        )
+      }
+      mode == android.app.AppOpsManager.MODE_ALLOWED
+    } catch (_: Exception) {
+      false
+    }
+  }
+
+  fun getNewAppOpenEvents(ctx: Context): List<Map<String, Any>> {
+    if (!hasUsageStatsPermission(ctx)) return emptyList()
+    val now = System.currentTimeMillis()
+    val saved = NotificationStore.getLastUsageTs(ctx)
+    val since = if (saved > 0L && now - saved < 24 * 3_600_000L) saved else now - 6 * 3_600_000L
+    if (now - since < 2_000L) return emptyList()
+
+    val usm = ctx.getSystemService(Context.USAGE_STATS_SERVICE) as? android.app.usage.UsageStatsManager
+      ?: return emptyList()
+    val out = mutableListOf<Map<String, Any>>()
+    var maxTs = since
+    try {
+      val events = usm.queryEvents(since + 1, now)
+      val ev = android.app.usage.UsageEvents.Event()
+      val pm = ctx.packageManager
+      var lastPkg = ""
+      var lastTs = 0L
+      while (events.hasNextEvent()) {
+        events.getNextEvent(ev)
+        val isResume = ev.eventType == android.app.usage.UsageEvents.Event.ACTIVITY_RESUMED ||
+          (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && ev.eventType == 1)
+        if (!isResume) continue
+        val pkg = ev.packageName ?: continue
+        if (pkg == ctx.packageName || pkg == "android" || pkg == "com.android.systemui") continue
+        if (ev.timeStamp > maxTs) maxTs = ev.timeStamp
+        // De-duplicate rapid multi-activity transitions inside the same app within 3s.
+        if (pkg == lastPkg && ev.timeStamp - lastTs < 3_000L) continue
+        lastPkg = pkg
+        lastTs = ev.timeStamp
+        val label = try {
+          pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+        } catch (_: Exception) {
+          pkg
+        }
+        if (NotificationStore.isPackageExcluded(ctx, pkg, label)) continue
+        out.add(
+          mapOf(
+            "type" to "app_open",
+            "ts" to ev.timeStamp.toDouble(),
+            "data" to mapOf("app" to label, "pkg" to pkg),
+          ),
+        )
+        if (out.size >= 250) break
+      }
+      NotificationStore.setLastUsageTs(ctx, maxOf(maxTs, now))
+    } catch (_: Exception) {
+    }
+    return out
+  }
+
   fun listUserApps(ctx: Context): List<Map<String, Any>> {
     val pm = ctx.packageManager
     val out = mutableListOf<Map<String, Any>>()

@@ -8,22 +8,28 @@ import { router, useFocusEffect } from 'expo-router';
 import { listModels, type ModelInfo } from '../ai/gemini';
 import { listGroqModels } from '../ai/groq';
 import FridayNotifications, {
+  type HealthConnectStatus,
   type InstalledApp,
   type PermissionStatuses,
   type VoiceProfileInfo,
 } from '../../modules/friday-notifications';
+import { getState as getBrainState, migrateLocalMemoriesToBrain } from '../lib/brain';
+import { syncBrainNow } from '../lib/brainSync';
 import { SUPPORTED_APPS } from '../lib/messages';
 import { getPermissionStatuses, requestPhonePermissions } from '../lib/phone';
 import {
   DEFAULT_GROQ_MODEL,
   DEFAULT_MODEL,
   deleteApiKey,
+  deleteBrainConfig,
   deleteGroqApiKey,
   getApiKey,
+  getBrainConfig,
   getGroqApiKey,
   loadSettings,
   saveApiKey,
   saveBackgroundEnabled,
+  saveBrainConfig,
   saveGroqApiKey,
   saveGroqModel,
   saveModel,
@@ -38,6 +44,14 @@ export default function SettingsScreen() {
   const t = useTheme();
   const s = styles(t);
   const { reload } = useApp();
+
+  const [brainUrlInput, setBrainUrlInput] = useState('https://friday-brain.yshani477.workers.dev');
+  const [brainTokenInput, setBrainTokenInput] = useState('');
+  const [hasBrain, setHasBrain] = useState(false);
+  const [brainFromBuild, setBrainFromBuild] = useState(false);
+  const [savedBrainUrl, setSavedBrainUrl] = useState('');
+  const [brainStatus, setBrainStatus] = useState<{ ok: boolean; text: string } | null>(null);
+  const [brainLoading, setBrainLoading] = useState(false);
 
   const [keyInput, setKeyInput] = useState('');
   const [hasKey, setHasKey] = useState(false);
@@ -67,6 +81,8 @@ export default function SettingsScreen() {
   const [wakeEnabled, setWakeEnabled] = useState(false);
   const [ignoringBattery, setIgnoringBattery] = useState(false);
   const [voiceProfile, setVoiceProfile] = useState<VoiceProfileInfo | null>(null);
+  const [hcStatus, setHcStatus] = useState<HealthConnectStatus | null>(null);
+  const [syncStatus, setSyncStatus] = useState<string | null>(null);
 
   const [installedApps, setInstalledApps] = useState<InstalledApp[]>([]);
   const [excludedApps, setExcludedApps] = useState<string[]>([]);
@@ -75,13 +91,22 @@ export default function SettingsScreen() {
   useFocusEffect(
     useCallback(() => {
       (async () => {
-        const [settings, key, gKey] = await Promise.all([loadSettings(db), getApiKey(), getGroqApiKey()]);
+        const [settings, key, gKey, brainCfg] = await Promise.all([
+          loadSettings(db),
+          getApiKey(),
+          getGroqApiKey(),
+          getBrainConfig(),
+        ]);
         setModel(settings.model);
         setGroqModel(settings.groqModel);
         setSpeakReplies(settings.speakReplies);
         setBgEnabled(settings.backgroundEnabled);
         setHasKey(Boolean(key));
         setHasGroqKey(Boolean(gKey));
+        setHasBrain(brainCfg.configured);
+        setBrainFromBuild(Boolean(brainCfg.fromBuild));
+        setSavedBrainUrl(brainCfg.url ?? '');
+        if (brainCfg.url) setBrainUrlInput(brainCfg.url);
         setPerms(getPermissionStatuses());
         if (FridayNotifications) {
           setAllowedApps(FridayNotifications.getAllowedApps());
@@ -95,6 +120,7 @@ export default function SettingsScreen() {
           setWakeEnabled(FridayNotifications.getWakeEnabled());
           setIgnoringBattery(FridayNotifications.isIgnoringBatteryOptimizations());
           setVoiceProfile(FridayNotifications.getVoiceProfile());
+          FridayNotifications.getHealthConnectStatus().then(setHcStatus).catch(() => {});
         }
       })();
     }, [db]),
@@ -154,6 +180,73 @@ export default function SettingsScreen() {
     await saveOnboardingDone(db, false);
     await reload();
     router.replace('/');
+  };
+
+  const testBrain = async (override?: { url: string; token: string }) => {
+    setBrainLoading(true);
+    setBrainStatus(null);
+    try {
+      const state = await getBrainState(override);
+      setBrainStatus({
+        ok: true,
+        text: `Connected ✓ ${state.facts.length} facts · ${state.goals.length} goals · ${state.upcoming.length} upcoming check-ins`,
+      });
+      return true;
+    } catch (e) {
+      setBrainStatus({ ok: false, text: (e as Error).message });
+      return false;
+    } finally {
+      setBrainLoading(false);
+    }
+  };
+
+  const saveBrain = async () => {
+    const url = brainUrlInput.trim();
+    const token = brainTokenInput.trim();
+    if (!url || !token) return;
+    if (await testBrain({ url, token })) {
+      await saveBrainConfig(url, token);
+      setHasBrain(true);
+      setSavedBrainUrl(url.replace(/\/+$/, ''));
+      setBrainTokenInput('');
+      try {
+        const mig = await migrateLocalMemoriesToBrain(db);
+        if (!mig.alreadyDone && mig.stored > 0) {
+          setBrainStatus({ ok: true, text: `Connected ✓ Migrated ${mig.stored} local facts & people to Brain.` });
+        }
+      } catch {
+      }
+      await reload();
+    }
+  };
+
+  const syncLocalToBrain = async () => {
+    setBrainLoading(true);
+    try {
+      const res = await migrateLocalMemoriesToBrain(db, { force: true });
+      setBrainStatus({ ok: true, text: `Synced ${res.stored} memories & people to Brain ✓` });
+    } catch (e) {
+      setBrainStatus({ ok: false, text: (e as Error).message });
+    } finally {
+      setBrainLoading(false);
+    }
+  };
+
+  const removeBrain = () => {
+    Alert.alert('Disconnect FRIDAY Brain?', 'Chat will fall back to local Groq / Gemini on the phone.', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Disconnect',
+        style: 'destructive',
+        onPress: async () => {
+          await deleteBrainConfig();
+          setHasBrain(false);
+          setSavedBrainUrl('');
+          setBrainStatus(null);
+          await reload();
+        },
+      },
+    ]);
   };
 
   const testAndLoad = async (key: string) => {
@@ -291,7 +384,64 @@ export default function SettingsScreen() {
       <ScrollView contentContainerStyle={s.content} keyboardShouldPersistTaps="handled">
         <Text style={s.h1}>Settings</Text>
 
-        <Text style={s.h2}>Groq API key (Fast & Free — Recommended)</Text>
+        <Text style={s.h2}>FRIDAY Brain (Cloudflare Always-On Mind)</Text>
+        <Text style={s.muted}>
+          Connects FRIDAY to your Cloudflare Durable Object brain for long-term memory, routine learning, coaches, research, and wearable health checks.
+        </Text>
+        {hasBrain ? (
+          <>
+            <View style={s.row}>
+              <Text style={s.ok}>
+                Connected: {savedBrainUrl} {brainFromBuild ? '(Pre-configured ✓)' : ''}
+              </Text>
+              {!brainFromBuild && (
+                <Pressable onPress={removeBrain} accessibilityRole="button">
+                  <Text style={s.danger}>Reset</Text>
+                </Pressable>
+              )}
+            </View>
+            <Pressable style={s.secondary} onPress={() => testBrain()} disabled={brainLoading}>
+              <Text style={s.secondaryText}>Test connection (GET /state)</Text>
+            </Pressable>
+            <Pressable style={s.secondary} onPress={syncLocalToBrain} disabled={brainLoading}>
+              <Text style={s.secondaryText}>Migrate local memories & people to Brain</Text>
+            </Pressable>
+          </>
+        ) : (
+          <>
+            <TextInput
+              style={s.input}
+              value={brainUrlInput}
+              onChangeText={setBrainUrlInput}
+              placeholder="Brain Worker URL (https://friday-brain....workers.dev)"
+              placeholderTextColor={t.muted}
+              autoCapitalize="none"
+              autoCorrect={false}
+              keyboardType="url"
+            />
+            <TextInput
+              style={s.input}
+              value={brainTokenInput}
+              onChangeText={setBrainTokenInput}
+              placeholder="FRIDAY_TOKEN"
+              placeholderTextColor={t.muted}
+              secureTextEntry
+              autoCapitalize="none"
+              autoCorrect={false}
+            />
+            <Pressable
+              style={[s.button, (!brainUrlInput.trim() || !brainTokenInput.trim()) && s.disabled]}
+              onPress={saveBrain}
+              disabled={!brainUrlInput.trim() || !brainTokenInput.trim() || brainLoading}
+            >
+              <Text style={s.buttonText}>Test & connect Brain</Text>
+            </Pressable>
+          </>
+        )}
+        {brainLoading && <ActivityIndicator color={t.accent} style={s.spacer} />}
+        {brainStatus && <Text style={brainStatus.ok ? s.ok : s.dangerText}>{brainStatus.text}</Text>}
+
+        <Text style={[s.h2, s.section]}>Groq API key (Voice Whisper + Offline Fallback)</Text>
         <Text style={s.muted}>
           Free at console.groq.com → API Keys. Gives Whisper voice recognition (2,000/day free) + instant replies, with Gemini as automatic fallback.
         </Text>
@@ -464,6 +614,57 @@ export default function SettingsScreen() {
                   : 'Enable Cross-App Screen Control (Accessibility)'}
               </Text>
             </Pressable>
+            <Pressable style={s.secondary} onPress={() => FridayNotifications?.openUsageAccessSettings()} accessibilityRole="button">
+              <Text style={s.secondaryText}>
+                {perms.usageStats
+                  ? 'Usage Access (Routine Learning): enabled ✓'
+                  : 'Enable Usage Access (for app-open routine learning)'}
+              </Text>
+            </Pressable>
+
+            <Text style={[s.h2, s.section]}>Wristband & Health Connect</Text>
+            <Text style={s.muted}>
+              {hcStatus?.sdkStatus === 'available'
+                ? `Metrics granted: ${hcStatus.grantedCount}/${hcStatus.totalCount} · Background read: ${hcStatus.backgroundGranted ? 'on ✓' : 'off'}`
+                : hcStatus?.sdkStatus === 'update_required'
+                  ? 'Health Connect app needs an update from Play Store.'
+                  : 'Health Connect status: checking or unavailable on this Android build.'}
+            </Text>
+            <Text style={s.muted}>
+              In your band app (Mi Fitness / Zepp / Fitbit / Samsung Health / Noise / boAt), turn on Sync to Health Connect.
+            </Text>
+            <Pressable
+              style={s.secondary}
+              onPress={async () => {
+                if (!FridayNotifications) return;
+                const next = await FridayNotifications.requestHealthConnectPermissions();
+                setHcStatus(next);
+              }}
+              accessibilityRole="button"
+            >
+              <Text style={s.secondaryText}>
+                {hcStatus?.allGranted ? 'Health Connect permissions granted ✓' : 'Grant Health Connect & Background Permissions'}
+              </Text>
+            </Pressable>
+            <Pressable style={s.secondary} onPress={() => FridayNotifications?.openHealthConnectSettings()} accessibilityRole="button">
+              <Text style={s.secondaryText}>Open Health Connect Settings</Text>
+            </Pressable>
+            <Pressable
+              style={s.secondary}
+              onPress={async () => {
+                setSyncStatus('Syncing…');
+                try {
+                  const res = await syncBrainNow(db, await loadSettings(db), { speakOutbox: false });
+                  setSyncStatus(`Synced ${res.eventsSent} events, ${res.healthSent} health samples, ${res.outboxItems.length} outbox items ✓`);
+                } catch (e) {
+                  setSyncStatus((e as Error).message);
+                }
+              }}
+              accessibilityRole="button"
+            >
+              <Text style={s.secondaryText}>Sync Events, Health & Outbox Now</Text>
+            </Pressable>
+            {syncStatus && <Text style={s.ok}>{syncStatus}</Text>}
           </>
         )}
 

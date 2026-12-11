@@ -24,6 +24,8 @@ import { OnboardingFlow } from '../components/OnboardingFlow';
 import { SiriOrb } from '../components/SiriOrb';
 import { useApp } from '../lib/AppContext';
 import { getRecentMessages } from '../lib/db';
+import type { BrainDeviceAction } from '../lib/brain';
+import { executeBrainAction } from '../lib/deviceActions';
 import { nativeAvailable, saveSentReply, sendQuickReply, setConversationStatus } from '../lib/messages';
 import {
   getPermissionStatuses,
@@ -31,11 +33,12 @@ import {
   requestPhonePermissions,
   syncAllPhoneActivity,
 } from '../lib/phone';
-import { getAiCredentials } from '../lib/settings';
+import { getAiCredentials, getBrainConfig } from '../lib/settings';
 import { speak, stopSpeaking } from '../lib/speech';
 import { useTheme, type Theme } from '../lib/theme';
 
 type ReplyCard = PendingReplyAction & { id: string; draft: string; sending?: boolean; sent?: boolean; error?: string };
+type ActionCard = BrainDeviceAction & { id: string; running?: boolean; doneText?: string; error?: string };
 
 const QUICK_COMMANDS = [
   'Brief me',
@@ -56,12 +59,15 @@ export default function AssistantHudScreen() {
     setAssistantPhase,
     islandPendingReplies,
     clearIslandPendingReplies,
+    islandBrainActions,
+    clearIslandBrainActions,
     reload,
   } = useApp();
 
   const [latestReply, setLatestReply] = useState<string>('');
   const [replyError, setReplyError] = useState<string>('');
   const [replyCards, setReplyCards] = useState<ReplyCard[]>([]);
+  const [actionCards, setActionCards] = useState<ActionCard[]>([]);
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [perms, setPerms] = useState<PermissionStatuses>(() => getPermissionStatuses());
@@ -133,6 +139,16 @@ export default function AssistantHudScreen() {
   }, [clearIslandPendingReplies, islandPendingReplies]);
 
   useEffect(() => {
+    if (islandBrainActions.length > 0) {
+      setActionCards((prev) => [
+        ...prev,
+        ...islandBrainActions.map((a, i) => ({ ...a, id: `iba${Date.now()}-${i}` })),
+      ]);
+      clearIslandBrainActions();
+    }
+  }, [clearIslandBrainActions, islandBrainActions]);
+
+  useEffect(() => {
     if (!settings || !settings.onboardingDone || autoBriefedRef.current) return;
     autoBriefedRef.current = true;
     (async () => {
@@ -161,8 +177,8 @@ export default function AssistantHudScreen() {
         setAssistantPhase('idle');
         return;
       }
-      const creds = await getAiCredentials();
-      if (!creds.hasAnyKey) {
+      const [creds, brainCfg] = await Promise.all([getAiCredentials(), getBrainConfig()]);
+      if (!creds.hasAnyKey && !brainCfg.configured) {
         setAssistantPhase('idle');
         router.push('/settings');
         return;
@@ -190,6 +206,12 @@ export default function AssistantHudScreen() {
           setReplyCards((prev) => [
             ...prev,
             ...res.pendingReplies.map((r, i) => ({ ...r, id: `rc${Date.now()}-${i}`, draft: r.replyText })),
+          ]);
+        }
+        if (res.actions?.length) {
+          setActionCards((prev) => [
+            ...prev,
+            ...res.actions!.map((a, i) => ({ ...a, id: `ba${Date.now()}-${i}` })),
           ]);
         }
         if (currentSettings.speakReplies && res.text && !res.ignored) {
@@ -228,8 +250,8 @@ export default function AssistantHudScreen() {
   const send = async (overrideText?: string) => {
     const text = (overrideText ?? input).trim();
     if (!text || busy || !settings) return;
-    const creds = await getAiCredentials();
-    if (!creds.hasAnyKey) {
+    const [creds, brainCfg] = await Promise.all([getAiCredentials(), getBrainConfig()]);
+    if (!creds.hasAnyKey && !brainCfg.configured) {
       router.push('/settings');
       return;
     }
@@ -250,6 +272,12 @@ export default function AssistantHudScreen() {
         setReplyCards((prev) => [
           ...prev,
           ...res.pendingReplies.map((r, i) => ({ ...r, id: `rc${Date.now()}-${i}`, draft: r.replyText })),
+        ]);
+      }
+      if (res.actions?.length) {
+        setActionCards((prev) => [
+          ...prev,
+          ...res.actions!.map((a, i) => ({ ...a, id: `ba${Date.now()}-${i}` })),
         ]);
       }
       if (settings.speakReplies) {
@@ -295,6 +323,25 @@ export default function AssistantHudScreen() {
     const ok = FridayNotifications.startListening();
     orbListeningRef.current = ok;
     setAssistantPhase(ok ? 'listening' : 'idle');
+  };
+
+  const runActionCard = async (card: ActionCard) => {
+    setActionCards((prev) => prev.map((c) => (c.id === card.id ? { ...c, running: true, error: undefined } : c)));
+    try {
+      const res = await executeBrainAction(db, card);
+      setActionCards((prev) =>
+        prev.map((c) =>
+          c.id === card.id
+            ? { ...c, running: false, ...(res.ok ? { doneText: res.summary } : { error: res.summary }) }
+            : c,
+        ),
+      );
+      await refreshPhoneState();
+    } catch (e) {
+      setActionCards((prev) =>
+        prev.map((c) => (c.id === card.id ? { ...c, running: false, error: (e as Error).message } : c)),
+      );
+    }
   };
 
   const sendReplyCard = async (card: ReplyCard) => {
@@ -419,6 +466,48 @@ export default function AssistantHudScreen() {
               ))}
             </View>
           )}
+
+          {actionCards.map((card) => (
+            <View key={card.id} style={s.replyCard}>
+              <View style={s.replyCardTop}>
+                <Text style={s.replyCardTitle}>
+                  {card.type === 'call'
+                    ? `Call ${card.contact ?? ''}`
+                    : card.type === 'open_app'
+                      ? `Open ${card.app ?? 'app'}`
+                      : card.type === 'send_whatsapp'
+                        ? `WhatsApp ${card.contact ?? ''}`
+                        : `Mute voice (${card.minutes ?? 10}m)`}
+                </Text>
+                <Pressable onPress={() => setActionCards((prev) => prev.filter((c) => c.id !== card.id))}>
+                  <Text style={s.mutedAction}>Dismiss</Text>
+                </Pressable>
+              </View>
+              {card.type === 'send_whatsapp' && (
+                <TextInput
+                  style={s.replyInput}
+                  value={card.message ?? ''}
+                  editable={!card.doneText && !card.running}
+                  onChangeText={(txt) =>
+                    setActionCards((prev) => prev.map((c) => (c.id === card.id ? { ...c, message: txt } : c)))
+                  }
+                  multiline
+                />
+              )}
+              {card.error ? <Text style={s.errorText}>{card.error}</Text> : null}
+              {card.doneText ? (
+                <Text style={s.sentText}>{card.doneText}</Text>
+              ) : (
+                <Pressable
+                  style={[s.sendCardBtn, card.running && s.sendDisabled]}
+                  disabled={card.running}
+                  onPress={() => runActionCard(card)}
+                >
+                  <Text style={s.sendText}>{card.running ? 'Running…' : 'Confirm'}</Text>
+                </Pressable>
+              )}
+            </View>
+          ))}
 
           {replyCards.map((card) => (
             <View key={card.id} style={s.replyCard}>

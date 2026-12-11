@@ -47,6 +47,7 @@ const EMPTY_PERMS: PermissionStatuses = {
   postNotifications: false,
   overlay: false,
   accessibility: false,
+  usageStats: false,
 };
 
 export function getPermissionStatuses(): PermissionStatuses {

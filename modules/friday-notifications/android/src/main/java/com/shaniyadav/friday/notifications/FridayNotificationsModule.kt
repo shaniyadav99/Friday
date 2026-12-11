@@ -14,6 +14,7 @@ import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import kotlinx.coroutines.runBlocking
 
 class FridayNotificationsModule : Module() {
 
@@ -27,6 +28,8 @@ class FridayNotificationsModule : Module() {
     get() = appContext.reactContext ?: throw Exceptions.ReactContextLost()
 
   private var speechHelper: SpeechHelper? = null
+  private var pendingHealthPromise: Promise? = null
+  private val REQ_HEALTH_PERMS = 9102
 
   fun notifyNewMessages(count: Int) {
     try {
@@ -104,7 +107,19 @@ class FridayNotificationsModule : Module() {
     OnDestroy {
       speechHelper?.stop()
       speechHelper = null
+      pendingHealthPromise = null
       if (instance === this@FridayNotificationsModule) instance = null
+    }
+
+    OnActivityResult { _, payload ->
+      if (payload.requestCode == REQ_HEALTH_PERMS) {
+        val promise = pendingHealthPromise
+        pendingHealthPromise = null
+        if (promise != null) {
+          val status = runBlocking { HealthConnectHelper.getStatus(context) }
+          promise.resolve(status)
+        }
+      }
     }
 
     Function("isPermissionGranted") {
@@ -132,7 +147,82 @@ class FridayNotificationsModule : Module() {
         "postNotifications" to postNotif,
         "overlay" to FridayOverlayIsland.canDraw(context),
         "accessibility" to (FridayAccessibilityService.instance != null),
+        "usageStats" to PhoneHelper.hasUsageStatsPermission(context),
       )
+    }
+
+    Function("openUsageAccessSettings") {
+      val intent = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      context.startActivity(intent)
+    }
+
+    AsyncFunction("drainActivityEvents") {
+      NotificationStore.drainActivityEvents(context)
+    }
+
+    AsyncFunction("getNewAppOpenEvents") {
+      PhoneHelper.getNewAppOpenEvents(context)
+    }
+
+    Function("postBrainNotification") { id: Int, title: String, body: String, urgent: Boolean ->
+      PhoneHelper.postBrainOutboxNotification(context, id, title, body, urgent)
+    }
+
+    Function("scheduleBrainSync") {
+      BrainSyncWorker.schedule(context)
+      true
+    }
+
+    Function("cancelBrainSync") {
+      BrainSyncWorker.cancel(context)
+      true
+    }
+
+    AsyncFunction("getHealthConnectStatus") {
+      runBlocking { HealthConnectHelper.getStatus(context) }
+    }
+
+    AsyncFunction("requestHealthConnectPermissions") { promise: Promise ->
+      val activity = appContext.currentActivity
+      if (activity == null) {
+        promise.resolve(runBlocking { HealthConnectHelper.getStatus(context) })
+        return@AsyncFunction
+      }
+      if (HealthConnectHelper.sdkStatus(context) != "available") {
+        val play = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=com.google.android.apps.healthdata"))
+          .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+          context.startActivity(play)
+        } catch (_: Exception) {
+        }
+        promise.resolve(runBlocking { HealthConnectHelper.getStatus(context) })
+        return@AsyncFunction
+      }
+      try {
+        pendingHealthPromise = promise
+        val intent = HealthConnectHelper.createPermissionRequestIntent(context)
+        activity.startActivityForResult(intent, REQ_HEALTH_PERMS)
+      } catch (_: Exception) {
+        pendingHealthPromise = null
+        promise.resolve(runBlocking { HealthConnectHelper.getStatus(context) })
+      }
+    }
+
+    Function("openHealthConnectSettings") {
+      val intent = Intent("androidx.health.ACTION_HEALTH_CONNECT_SETTINGS")
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      try {
+        context.startActivity(intent)
+      } catch (_: Exception) {
+        val fallback = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
+          .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(fallback)
+      }
+    }
+
+    AsyncFunction("syncHealthConnectChanges") {
+      runBlocking { HealthConnectHelper.syncChanges(context) }
     }
 
     Function("openAccessibilitySettings") {

@@ -7,9 +7,12 @@ import { getSetting, setSetting } from './db';
 
 const API_KEY_KEY = 'gemini_api_key';
 const GROQ_KEY_KEY = 'groq_api_key';
+const BRAIN_URL_KEY = 'brain_url';
+const BRAIN_TOKEN_KEY = 'brain_token';
 
 export async function getApiKey() {
-  return SecureStore.getItemAsync(API_KEY_KEY);
+  const stored = await SecureStore.getItemAsync(API_KEY_KEY);
+  return stored?.trim() || process.env.EXPO_PUBLIC_GEMINI_API_KEY?.trim() || null;
 }
 
 export async function saveApiKey(key: string) {
@@ -21,7 +24,8 @@ export async function deleteApiKey() {
 }
 
 export async function getGroqApiKey() {
-  return SecureStore.getItemAsync(GROQ_KEY_KEY);
+  const stored = await SecureStore.getItemAsync(GROQ_KEY_KEY);
+  return stored?.trim() || process.env.EXPO_PUBLIC_GROQ_API_KEY?.trim() || null;
 }
 
 export async function saveGroqApiKey(key: string) {
@@ -41,9 +45,55 @@ export async function getAiCredentials() {
   };
 }
 
+export type BrainConfig = {
+  url: string | null;
+  token: string | null;
+  configured: boolean;
+  fromBuild?: boolean;
+};
+
+export function normalizeBrainUrl(raw: string) {
+  return raw.trim().replace(/\/+$/, '');
+}
+
+export async function getBrainConfig(): Promise<BrainConfig> {
+  const [storedUrl, storedToken] = await Promise.all([
+    SecureStore.getItemAsync(BRAIN_URL_KEY),
+    SecureStore.getItemAsync(BRAIN_TOKEN_KEY),
+  ]);
+  const envUrl = process.env.EXPO_PUBLIC_BRAIN_URL?.trim() || null;
+  const envToken = process.env.EXPO_PUBLIC_FRIDAY_TOKEN?.trim() || null;
+  const rawUrl = storedUrl?.trim() || envUrl;
+  const rawToken = storedToken?.trim() || envToken;
+  const cleanUrl = rawUrl ? normalizeBrainUrl(rawUrl) : null;
+  const cleanToken = rawToken || null;
+  return {
+    url: cleanUrl,
+    token: cleanToken,
+    configured: Boolean(cleanUrl && cleanToken),
+    fromBuild: Boolean(!(storedUrl?.trim() && storedToken?.trim()) && envUrl && envToken),
+  };
+}
+
+export async function saveBrainConfig(url: string, token: string) {
+  const cleanUrl = normalizeBrainUrl(url);
+  const cleanToken = token.trim();
+  await Promise.all([
+    SecureStore.setItemAsync(BRAIN_URL_KEY, cleanUrl),
+    SecureStore.setItemAsync(BRAIN_TOKEN_KEY, cleanToken),
+  ]);
+}
+
+export async function deleteBrainConfig() {
+  await Promise.all([
+    SecureStore.deleteItemAsync(BRAIN_URL_KEY),
+    SecureStore.deleteItemAsync(BRAIN_TOKEN_KEY),
+  ]);
+}
+
 /** Fast model by default: big "thinking" models can take minutes to reply. */
-export const DEFAULT_MODEL = 'gemini-2.5-flash-lite';
-export const DEFAULT_GROQ_MODEL = 'llama-3.1-8b-instant';
+export const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
+export const DEFAULT_GROQ_MODEL = 'qwen/qwen3.8-27b';
 
 export type Profile = {
   userName: string;

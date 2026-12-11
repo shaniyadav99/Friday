@@ -57,24 +57,24 @@ Setup steps: `brain/SETUP.md`. The brain code was written **without ever compili
 
 ## Phase B — Connect the phone app to the brain
 
-- [ ] B1. **Settings → Brain section:** brain URL + FRIDAY_TOKEN (SecureStore), "Test connection" (GET `/state`).
-- [ ] B2. `src/lib/brain.ts` client: `chat`, `postEvents`, `postHealth`, `drainOutbox`, `getState`; timeouts, retry, offline queue (SQLite table `brain_queue`).
-- [ ] B3. **Chat tab → brain `/chat`** when configured. Keep the local tool loop only for **device actions** (call, open app, WhatsApp, screen control) — see B8. Offline fallback: existing local Groq/Gemini path.
-- [ ] B4. **Phone events uploader** (batched every ~15 min via WorkManager / foreground service, plus on app open):
+- [x] B1. **Settings → Brain section:** brain URL + FRIDAY_TOKEN (SecureStore), "Test connection" (GET `/state`).
+- [x] B2. `src/lib/brain.ts` client: `chat`, `postEvents`, `postHealth`, `drainOutbox`, `getState`; timeouts, retry, offline queue (SQLite table `brain_queue`).
+- [x] B3. **Chat tab → brain `/chat`** when configured. Keep the local tool loop only for **device actions** (call, open app, WhatsApp, screen control) — see B8. Offline fallback: existing local Groq/Gemini path.
+- [x] B4. **Phone events uploader** (batched every ~15 min via WorkManager / foreground service, plus on app open):
   - `notification` from `FridayNotificationListener` (app, title, short text)
   - `call` from `CallStateReceiver` (`direction`, name)
   - `screen_on` / `unlock` (`ACTION_SCREEN_ON`, `ACTION_USER_PRESENT` receiver registered in the foreground service)
   - `app_open` via `UsageStatsManager` (needs `PACKAGE_USAGE_STATS` special permission + settings deep link)
   - Exclude payment/banking apps (reuse existing exclusion list).
-- [ ] B5. **Wristband via Health Connect:**
-  - Find a Health Connect library compatible with Expo SDK 58 (check docs first — e.g. `react-native-health-connect` + its Expo config plugin) or add Kotlin code to `modules/friday-notifications`.
+- [x] B5. **Wristband via Health Connect:**
+  - Implemented directly in Kotlin inside `modules/friday-notifications` (`androidx.health.connect:connect-client:1.1.0`, compatible with Expo SDK 58 / RN 0.88.1).
   - Permissions: HeartRate, RestingHeartRate, HeartRateVariabilityRmssd, OxygenSaturation, Steps, SleepSession, BodyTemperature, RespiratoryRate, Weight; plus `READ_HEALTH_DATA_IN_BACKGROUND` (Android 14+) for background sync.
   - Incremental sync with Health Connect changes tokens; map records → brain metrics (see SETUP.md "Health metrics"); `sleep_session` value = minutes asleep, ts = end time.
   - Onboarding step explaining: band app → enable Health Connect sync.
-- [ ] B6. **Outbox → phone:** poll `/outbox` on foreground + in the background worker; show a local notification; speak it if voice is on and not in quiet hours. Later replace ntfy with FCM push (Expo push or direct FCM) so the app wakes instantly.
-- [ ] B7. **Voice:** keep STT on the phone (Groq Whisper), send transcript to `/chat` with `voice: true`, speak the reply.
-- [ ] B8. **Brain-requested device actions:** brain returns `actions[]` (e.g. `{type: "call", contact}`), phone shows a confirm card, executes locally, reports the result back to `/events`.
-- [ ] B9. **One-time migration:** upload phone SQLite memories + people notebook to brain facts; then the brain is the single source of memory.
+- [x] B6. **Outbox → phone:** poll `/outbox` on foreground + in the background worker; show a local notification; speak it if voice is on and not in quiet hours. *(Later: replace ntfy/polling with FCM push so the app wakes instantly.)*
+- [x] B7. **Voice:** keep STT on the phone (Groq Whisper), send transcript to `/chat` with `voice: true`, speak the reply.
+- [x] B8. **Brain-requested device actions:** brain returns `actions[]` (e.g. `{type: "call", contact}`), phone shows a confirm card, executes locally, reports the result back to `/events`.
+- [x] B9. **One-time migration:** upload phone SQLite memories + people notebook to brain facts; then the brain is the single source of memory.
 
 ---
 

@@ -5,7 +5,7 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
 export const DB_NAME = 'friday.db';
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 
 export async function migrate(db: SQLiteDatabase) {
   const row = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
@@ -111,6 +111,17 @@ export async function migrate(db: SQLiteDatabase) {
     await db.runAsync(
       "DELETE FROM messages WHERE display_text = 'Boss, what do you want me to do?' OR display_text = '🎙 Voice command'",
     );
+  }
+
+  if (current < 5) {
+    await db.execAsync(`
+      CREATE TABLE IF NOT EXISTS brain_queue (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        kind TEXT NOT NULL,            -- 'events' | 'health' | 'facts'
+        payload TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+    `);
   }
 
   await db.execAsync(`PRAGMA user_version = ${SCHEMA_VERSION}`);
@@ -321,4 +332,39 @@ export async function setSetting(db: SQLiteDatabase, key: string, value: string)
     key,
     value,
   );
+}
+
+/* ----------------------------- brain offline queue ----------------------------- */
+
+export type BrainQueueItem = {
+  id: number;
+  kind: 'events' | 'health' | 'facts';
+  payload: string;
+  created_at: number;
+};
+
+export async function enqueueBrainPayload(
+  db: SQLiteDatabase,
+  kind: BrainQueueItem['kind'],
+  payload: unknown,
+) {
+  const r = await db.runAsync(
+    'INSERT INTO brain_queue (kind, payload, created_at) VALUES (?, ?, ?)',
+    kind,
+    JSON.stringify(payload),
+    Date.now(),
+  );
+  // Keep offline queue bounded to latest 200 batches.
+  await db.runAsync(
+    'DELETE FROM brain_queue WHERE id NOT IN (SELECT id FROM brain_queue ORDER BY id DESC LIMIT 200)',
+  );
+  return r.lastInsertRowId;
+}
+
+export async function getQueuedBrainPayloads(db: SQLiteDatabase, limit = 20) {
+  return db.getAllAsync<BrainQueueItem>('SELECT * FROM brain_queue ORDER BY id ASC LIMIT ?', limit);
+}
+
+export async function deleteQueuedBrainPayload(db: SQLiteDatabase, id: number) {
+  await db.runAsync('DELETE FROM brain_queue WHERE id = ?', id);
 }

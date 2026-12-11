@@ -8,9 +8,10 @@ import { transcribeAudioWithGroq } from './groq';
 import { generateAiContent, type AiCredentials } from './provider';
 import { runTool, toolDeclarations, type PendingReplyAction } from './tools';
 import { addMessage, getMemories, getPeople, getRecentMessages } from '../lib/db';
+import { BrainError, chatWithBrain, type BrainDeviceAction } from '../lib/brain';
 import { appName, getRecentEditedReplies } from '../lib/messages';
 import { getPhoneSnapshot } from '../lib/phone';
-import type { AppSettings } from '../lib/settings';
+import { getBrainConfig, type AppSettings } from '../lib/settings';
 
 const MAX_TOOL_ROUNDS = 4;
 const HISTORY_LIMIT = 24;
@@ -169,6 +170,7 @@ export type AskResult = {
   text: string;
   toolsUsed: string[];
   pendingReplies: PendingReplyAction[];
+  actions?: BrainDeviceAction[];
   ignored?: boolean;
   askTask?: boolean;
 };
@@ -293,6 +295,36 @@ export async function askFriday(opts: {
       await addMessage(db, 'model', { role: 'model', parts: [{ text: instant.text }] }, instant.text);
       return instant;
     }
+
+    const hasLocalKey = Boolean(creds.groqKey?.trim() || creds.geminiKey?.trim() || creds.apiKey?.trim());
+    const brainCfg = await getBrainConfig();
+    if (brainCfg.configured) {
+      try {
+        const brainRes = await chatWithBrain(userText, { voice: false, signal: controller.signal });
+        const replyText = brainRes.reply || '…';
+        await addMessage(db, 'user', { role: 'user', parts: [{ text: userText }] }, userText);
+        await addMessage(db, 'model', { role: 'model', parts: [{ text: replyText }] }, replyText);
+        return {
+          text: replyText,
+          toolsUsed: brainRes.toolsUsed,
+          pendingReplies: [],
+          actions: brainRes.actions,
+        };
+      } catch (e) {
+        if (e instanceof BrainError && e.status && e.status >= 400 && e.status < 500) {
+          throw e;
+        }
+        if (!hasLocalKey || opts.signal?.aborted) {
+          throw e;
+        }
+        console.warn('[FRIDAY brain] /chat unreachable, falling back to local AI:', (e as Error).message);
+      }
+    }
+
+    if (!hasLocalKey) {
+      throw new Error('Configure FRIDAY Brain or add a Groq/Gemini API key in Settings.');
+    }
+
     const userContent: Content = { role: 'user', parts: [{ text: userText }] };
     await addMessage(db, 'user', userContent, userText);
     const contents = await loadHistory(db);
@@ -379,6 +411,27 @@ export async function askFridayFromAudio(opts: {
           await addMessage(db, 'user', { role: 'user', parts: [{ text: stt.text }] }, stt.text);
           await addMessage(db, 'model', { role: 'model', parts: [{ text: instant.text }] }, instant.text);
           return instant;
+        }
+
+        const brainCfg = await getBrainConfig();
+        if (brainCfg.configured) {
+          try {
+            const brainRes = await chatWithBrain(stt.text, { voice: true, signal: controller.signal });
+            const replyText = brainRes.reply || '…';
+            await addMessage(db, 'user', { role: 'user', parts: [{ text: stt.text }] }, stt.text);
+            await addMessage(db, 'model', { role: 'model', parts: [{ text: replyText }] }, replyText);
+            return {
+              text: replyText,
+              toolsUsed: brainRes.toolsUsed,
+              pendingReplies: [],
+              actions: brainRes.actions,
+            };
+          } catch (brainErr) {
+            if (brainErr instanceof BrainError && brainErr.status && brainErr.status >= 400 && brainErr.status < 500) {
+              throw brainErr;
+            }
+            console.warn('[FRIDAY voice] Brain /chat failed, falling back to local AI:', (brainErr as Error).message);
+          }
         }
 
         const history = await loadHistory(db, 4);

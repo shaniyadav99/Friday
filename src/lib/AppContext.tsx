@@ -6,7 +6,10 @@ import { useSQLiteContext } from 'expo-sqlite';
 import FridayNotifications from '../../modules/friday-notifications';
 import { askFridayFromAudio } from '../ai/assistant';
 import type { PendingReplyAction } from '../ai/tools';
-import { getAiCredentials, loadSettings, type AppSettings } from './settings';
+import type { BrainDeviceAction } from './brain';
+import { migrateLocalMemoriesToBrain } from './brain';
+import { syncBrainNow } from './brainSync';
+import { getAiCredentials, getBrainConfig, loadSettings, type AppSettings } from './settings';
 import { speak } from './speech';
 
 export type AssistantPhase = 'idle' | 'listening' | 'thinking' | 'speaking';
@@ -19,6 +22,8 @@ type AppStateCtx = {
   setAssistantPhase: (phase: AssistantPhase) => void;
   islandPendingReplies: PendingReplyAction[];
   clearIslandPendingReplies: () => void;
+  islandBrainActions: BrainDeviceAction[];
+  clearIslandBrainActions: () => void;
   reload: () => Promise<void>;
 };
 
@@ -31,6 +36,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [chatVersion, setChatVersion] = useState(0);
   const [assistantPhase, setAssistantPhase] = useState<AssistantPhase>('idle');
   const [islandPendingReplies, setIslandPendingReplies] = useState<PendingReplyAction[]>([]);
+  const [islandBrainActions, setIslandBrainActions] = useState<BrainDeviceAction[]>([]);
 
   const settingsRef = useRef<AppSettings | null>(null);
   settingsRef.current = settings;
@@ -39,20 +45,38 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const isFollowUpSpeechRef = useRef(false);
 
   const reload = useCallback(async () => {
-    const [s, creds] = await Promise.all([loadSettings(db), getAiCredentials()]);
+    const [s, creds, brainCfg] = await Promise.all([loadSettings(db), getAiCredentials(), getBrainConfig()]);
     setSettings(s);
-    setHasApiKey(creds.hasAnyKey);
+    setHasApiKey(creds.hasAnyKey || brainCfg.configured);
     if (FridayNotifications) {
       FridayNotifications.setBossName(s.profile.userName.trim() || 'Boss');
       if (s.onboardingDone && s.backgroundEnabled && !FridayNotifications.isBackgroundServiceRunning()) {
         FridayNotifications.startBackgroundService();
       }
+      if (brainCfg.configured) {
+        FridayNotifications.scheduleBrainSync();
+      } else {
+        FridayNotifications.cancelBrainSync();
+      }
+    }
+    if (brainCfg.configured && s.onboardingDone) {
+      void migrateLocalMemoriesToBrain(db).catch(() => {});
+      void syncBrainNow(db, s, { speakOutbox: true });
     }
   }, [db]);
 
   useEffect(() => {
     reload();
   }, [reload]);
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active' && settingsRef.current?.onboardingDone) {
+        void syncBrainNow(db, settingsRef.current, { speakOutbox: true });
+      }
+    });
+    return () => sub.remove();
+  }, [db]);
 
   const handleVoiceClip = useCallback(
     async (base64Wav: string, isWake: boolean, isFollowUp = false) => {
@@ -87,6 +111,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
         setChatVersion((v) => v + 1);
         if (res.pendingReplies.length > 0) {
           setIslandPendingReplies((prev) => [...prev, ...res.pendingReplies]);
+        }
+        if (res.actions?.length) {
+          setIslandBrainActions((prev) => [...prev, ...res.actions!]);
         }
 
         const allowFollowUp = Boolean(res.askTask && !isFollowUp);
@@ -171,6 +198,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         setAssistantPhase,
         islandPendingReplies,
         clearIslandPendingReplies: () => setIslandPendingReplies([]),
+        islandBrainActions,
+        clearIslandBrainActions: () => setIslandBrainActions([]),
         reload,
       }}
     >

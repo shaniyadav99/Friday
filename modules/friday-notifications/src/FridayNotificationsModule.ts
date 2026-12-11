@@ -1,11 +1,14 @@
 import { NativeModule, requireOptionalNativeModule } from 'expo';
 
 import type {
+  ActivityUploadEvent,
   CapturedCall,
   CapturedMessage,
   CapturedPhoneEvent,
   ContactEntry,
   FridayNotificationsModuleEvents,
+  HealthConnectSample,
+  HealthConnectStatus,
   InstalledApp,
   PermissionStatuses,
   VoiceEnrollResult,
@@ -19,6 +22,16 @@ declare class FridayNotificationsModule extends NativeModule<FridayNotifications
   openPermissionSettings(): void;
   openOverlaySettings(): void;
   openAccessibilitySettings(): void;
+  openUsageAccessSettings(): void;
+  drainActivityEvents(): Promise<ActivityUploadEvent[]>;
+  getNewAppOpenEvents(): Promise<ActivityUploadEvent[]>;
+  postBrainNotification(id: number, title: string, body: string, urgent: boolean): void;
+  scheduleBrainSync(): boolean;
+  cancelBrainSync(): boolean;
+  getHealthConnectStatus(): Promise<HealthConnectStatus>;
+  requestHealthConnectPermissions(): Promise<HealthConnectStatus>;
+  openHealthConnectSettings(): void;
+  syncHealthConnectChanges(): Promise<HealthConnectSample[]>;
   openApp(query: string): { opened: boolean; app?: string; error?: string };
   sendWhatsAppMessage(
     phoneOrName: string,

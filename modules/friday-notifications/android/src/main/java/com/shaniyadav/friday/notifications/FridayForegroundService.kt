@@ -6,8 +6,10 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.media.AudioRecord
 import android.os.Build
@@ -96,6 +98,30 @@ class FridayForegroundService : Service() {
   }
 
   @Volatile private var wakeLoopActive = false
+  private var screenReceiver: BroadcastReceiver? = null
+
+  override fun onCreate() {
+    super.onCreate()
+    val receiver = object : BroadcastReceiver() {
+      override fun onReceive(ctx: Context, intent: Intent) {
+        val now = System.currentTimeMillis()
+        when (intent.action) {
+          Intent.ACTION_SCREEN_ON -> NotificationStore.addActivityEvent(ctx, "screen_on", now)
+          Intent.ACTION_USER_PRESENT -> NotificationStore.addActivityEvent(ctx, "unlock", now)
+        }
+      }
+    }
+    val filter = IntentFilter().apply {
+      addAction(Intent.ACTION_SCREEN_ON)
+      addAction(Intent.ACTION_USER_PRESENT)
+    }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+    } else {
+      registerReceiver(receiver, filter)
+    }
+    screenReceiver = receiver
+  }
 
   override fun onBind(intent: Intent?): IBinder? = null
 
@@ -130,20 +156,27 @@ class FridayForegroundService : Service() {
       .apply { if (pi != null) setContentIntent(pi) }
       .build()
 
+    var micAllowed = wantWake
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
       val type = if (wantWake) {
         ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
       } else {
         ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
       }
-      startForeground(NOTIF_ID, notif, type)
+      try {
+        startForeground(NOTIF_ID, notif, type)
+      } catch (_: SecurityException) {
+        micAllowed = false
+        startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+      }
     } else {
       startForeground(NOTIF_ID, notif)
     }
 
     isRunning = true
     FridaySpeaker.warmUp(this)
-    if (wantWake) startWakeMonitor() else wakeLoopActive = false
+    BrainSyncWorker.schedule(this)
+    if (micAllowed) startWakeMonitor() else wakeLoopActive = false
     return START_STICKY
   }
 
@@ -168,6 +201,13 @@ class FridayForegroundService : Service() {
   override fun onDestroy() {
     wakeLoopActive = false
     isRunning = false
+    screenReceiver?.let {
+      try {
+        unregisterReceiver(it)
+      } catch (_: Exception) {
+      }
+    }
+    screenReceiver = null
     super.onDestroy()
   }
 

@@ -1,0 +1,4 @@
+-keep class * extends androidx.room.RoomDatabase { *; }
+-keep class androidx.work.** { *; }
+-keep class com.shaniyadav.friday.notifications.** { *; }
+-keep class androidx.health.connect.client.** { *; }

@@ -4,7 +4,10 @@ import { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useSQLiteContext } from 'expo-sqlite';
-import FridayNotifications, { type PermissionStatuses } from '../../modules/friday-notifications';
+import FridayNotifications, {
+  type HealthConnectStatus,
+  type PermissionStatuses,
+} from '../../modules/friday-notifications';
 import { upsertPerson } from '../lib/db';
 import { getPermissionStatuses, requestPhonePermissions, syncPeopleHintsToNative } from '../lib/phone';
 import {
@@ -27,7 +30,7 @@ export function OnboardingFlow({
   const t = useTheme();
   const s = styles(t);
 
-  const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
   const [userName, setUserName] = useState(settings.profile.userName || 'Boss');
   const [aboutMe, setAboutMe] = useState(settings.profile.aboutMe);
   const [replyStyle, setReplyStyle] = useState(settings.profile.replyStyle);
@@ -46,6 +49,7 @@ export function OnboardingFlow({
   const [ignoringBattery, setIgnoringBattery] = useState(
     () => FridayNotifications?.isIgnoringBatteryOptimizations() ?? false,
   );
+  const [hcStatus, setHcStatus] = useState<HealthConnectStatus | null>(null);
 
   useEffect(() => {
     speak("Hello Boss. I'm FRIDAY, your personal assistant. Tell me a bit about you and record a quick voice sample so I know you.");
@@ -122,7 +126,7 @@ export function OnboardingFlow({
     <SafeAreaView style={s.screen}>
       <ScrollView contentContainerStyle={s.content} keyboardShouldPersistTaps="handled">
         <Text style={s.brand}>FRIDAY</Text>
-        <Text style={s.step}>Step {step} of 3</Text>
+        <Text style={s.step}>Step {step} of 4</Text>
 
         {step === 1 && (
           <>
@@ -266,6 +270,64 @@ export function OnboardingFlow({
 
             <View style={s.pairRow}>
               <Pressable style={[s.secondary, s.flex]} onPress={() => setStep(2)}>
+                <Text style={s.secondaryText}>← Back</Text>
+              </Pressable>
+              <Pressable
+                style={[s.primary, s.flex]}
+                onPress={() => {
+                  FridayNotifications?.getHealthConnectStatus().then(setHcStatus).catch(() => {});
+                  setStep(4);
+                }}
+              >
+                <Text style={s.primaryText}>Next: Wristband →</Text>
+              </Pressable>
+            </View>
+          </>
+        )}
+
+        {step === 4 && (
+          <>
+            <Text style={s.h1}>Wristband & Routine Learning</Text>
+            <Text style={s.muted}>
+              Connect your fitness band so FRIDAY learns your real sleep schedule and watches heart rate, SpO2, HRV, and steps:
+            </Text>
+            <View style={s.quoteBox}>
+              <Text style={s.quote}>
+                1. Open your band app (Mi Fitness, Zepp, Fitbit, Samsung Health, Noise, boAt){'\n'}
+                2. Turn on “Sync to Health Connect”{'\n'}
+                3. Grant FRIDAY read + background access below
+              </Text>
+            </View>
+
+            <Pressable
+              style={s.secondary}
+              onPress={async () => {
+                if (!FridayNotifications) return;
+                const next = await FridayNotifications.requestHealthConnectPermissions();
+                setHcStatus(next);
+              }}
+            >
+              <Text style={s.secondaryText}>
+                {hcStatus?.granted
+                  ? `Health Connect granted (${hcStatus.grantedCount}/${hcStatus.totalCount}) ✓`
+                  : 'Grant Health Connect Permissions'}
+              </Text>
+            </Pressable>
+
+            <Pressable
+              style={s.secondary}
+              onPress={() => {
+                FridayNotifications?.openUsageAccessSettings();
+                setTimeout(() => setPerms(getPermissionStatuses()), 1500);
+              }}
+            >
+              <Text style={s.secondaryText}>
+                {perms.usageStats ? 'Usage Access granted ✓' : 'Enable Usage Access (app-open routine learning)'}
+              </Text>
+            </Pressable>
+
+            <View style={s.pairRow}>
+              <Pressable style={[s.secondary, s.flex]} onPress={() => setStep(3)}>
                 <Text style={s.secondaryText}>← Back</Text>
               </Pressable>
               <Pressable style={[s.primary, s.flex]} onPress={finish}>

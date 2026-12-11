@@ -69,6 +69,30 @@ export type PermissionStatuses = {
   postNotifications: boolean;
   overlay: boolean;
   accessibility: boolean;
+  usageStats: boolean;
+};
+
+export type ActivityUploadEvent = {
+  type: 'screen_on' | 'unlock' | 'app_open';
+  ts: number;
+  data?: Record<string, unknown>;
+};
+
+export type HealthConnectStatus = {
+  sdkStatus: 'available' | 'update_required' | 'unavailable';
+  granted: boolean;
+  allGranted?: boolean;
+  backgroundGranted: boolean;
+  grantedCount: number;
+  totalCount: number;
+};
+
+export type HealthConnectSample = {
+  metric: string;
+  ts: number;
+  value: number;
+  unit?: string;
+  source?: string;
 };
 
 export type FridayNotificationsModuleEvents = {

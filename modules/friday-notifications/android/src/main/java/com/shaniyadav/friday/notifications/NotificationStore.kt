@@ -35,6 +35,9 @@ object NotificationStore {
   private const val KEY_LAST_CALL_NUMBER = "last_call_number"
   private const val KEY_LAST_CALL_NAME = "last_call_name"
   private const val KEY_LAST_CALL_AT = "last_call_at"
+  private const val KEY_ACTIVITY_EVENTS = "pending_activity_events"
+  private const val KEY_LAST_USAGE_TS = "last_usage_ts"
+  private const val KEY_HEALTH_CHANGES_TOKEN = "hc_changes_token"
 
   private const val MAX_PENDING = 300
   private const val MAX_SEEN = 600
@@ -390,5 +393,56 @@ object NotificationStore {
     val start = maxOf(0, arr.length() - max)
     for (i in start until arr.length()) out.put(arr.getJSONObject(i))
     return out
+  }
+
+  /* ------------------------------ brain activity & sync state ------------------------------ */
+
+  @Synchronized
+  fun addActivityEvent(ctx: Context, type: String, ts: Long, data: JSONObject? = null) {
+    val p = prefs(ctx)
+    val item = JSONObject().put("type", type).put("ts", ts)
+    if (data != null) item.put("data", data)
+    val arr = JSONArray(p.getString(KEY_ACTIVITY_EVENTS, "[]")).apply { put(item) }
+    p.edit().putString(KEY_ACTIVITY_EVENTS, trimObjArray(arr, MAX_PENDING).toString()).apply()
+  }
+
+  @Synchronized
+  fun drainActivityEvents(ctx: Context): List<Map<String, Any>> {
+    val p = prefs(ctx)
+    val arr = JSONArray(p.getString(KEY_ACTIVITY_EVENTS, "[]"))
+    p.edit().putString(KEY_ACTIVITY_EVENTS, "[]").apply()
+    val out = mutableListOf<Map<String, Any>>()
+    for (i in 0 until arr.length()) {
+      val o = arr.getJSONObject(i)
+      val m = mutableMapOf<String, Any>(
+        "type" to o.optString("type", ""),
+        "ts" to o.optLong("ts", 0L).toDouble(),
+      )
+      val dataObj = o.optJSONObject("data")
+      if (dataObj != null) {
+        val dm = mutableMapOf<String, Any>()
+        val keys = dataObj.keys()
+        while (keys.hasNext()) {
+          val k = keys.next()
+          dm[k] = dataObj.get(k)
+        }
+        m["data"] = dm
+      }
+      out.add(m)
+    }
+    return out
+  }
+
+  fun getLastUsageTs(ctx: Context): Long = prefs(ctx).getLong(KEY_LAST_USAGE_TS, 0L)
+
+  fun setLastUsageTs(ctx: Context, ts: Long) {
+    prefs(ctx).edit().putLong(KEY_LAST_USAGE_TS, ts).apply()
+  }
+
+  fun getHealthChangesToken(ctx: Context): String? = prefs(ctx).getString(KEY_HEALTH_CHANGES_TOKEN, null)
+
+  fun setHealthChangesToken(ctx: Context, token: String?) {
+    if (token == null) prefs(ctx).edit().remove(KEY_HEALTH_CHANGES_TOKEN).apply()
+    else prefs(ctx).edit().putString(KEY_HEALTH_CHANGES_TOKEN, token).apply()
   }
 }
