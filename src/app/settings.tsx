@@ -37,13 +37,15 @@ import {
   saveSpeakReplies,
 } from '../lib/settings';
 import { useApp } from '../lib/AppContext';
+import { DiagnosticsSheet } from '../components/Diagnostics';
 import { useTheme, type Theme } from '../lib/theme';
 
 export default function SettingsScreen() {
   const db = useSQLiteContext();
   const t = useTheme();
   const s = styles(t);
-  const { reload } = useApp();
+  const { reload, settings: appSettings } = useApp();
+  const [showDiagnostics, setShowDiagnostics] = useState(false);
 
   const [brainUrlInput, setBrainUrlInput] = useState('https://friday-brain.yshani477.workers.dev');
   const [brainTokenInput, setBrainTokenInput] = useState('');
@@ -383,6 +385,11 @@ export default function SettingsScreen() {
     <SafeAreaView style={s.screen} edges={['top']}>
       <ScrollView contentContainerStyle={s.content} keyboardShouldPersistTaps="handled">
         <Text style={s.h1}>Settings</Text>
+
+        <Pressable style={s.secondary} onPress={() => setShowDiagnostics(true)} accessibilityRole="button">
+          <Text style={s.secondaryText}>🩺 Diagnostics — why isn't FRIDAY working?</Text>
+        </Pressable>
+        <DiagnosticsSheet t={t} visible={showDiagnostics} onClose={() => setShowDiagnostics(false)} db={db} settings={appSettings} />
 
         <Text style={s.h2}>FRIDAY Brain (Cloudflare Always-On Mind)</Text>
         <Text style={s.muted}>

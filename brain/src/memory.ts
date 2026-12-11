@@ -82,6 +82,6 @@ export function history(store: Store, n: number) {
     .reverse();
 }
 
-export function addChat(store: Store, role: 'user' | 'assistant', content: string, agent = '', now = Date.now()) {
-  store.run('INSERT INTO chat (role, content, agent, ts) VALUES (?, ?, ?, ?)', role, content, agent, now);
+export function addChat(store: Store, role: 'user' | 'assistant', content: string, agent = '', now = Date.now()): number {
+  return store.insert('INSERT INTO chat (role, content, agent, ts) VALUES (?, ?, ?, ?)', role, content, agent, now);
 }

@@ -78,9 +78,86 @@ Setup steps: `brain/SETUP.md`. The brain code was written **without ever compili
 
 ---
 
+## Phase F — Trainable colleague brain  (TOP PRIORITY — do before C and D)
+
+Full spec: **`docs/COLLEAGUE_BRAIN.md`**. Shani's feedback after installing: the app doesn't work, and even
+working it feels like a chat app. They want a colleague they can train, who then understands everything about them.
+
+### Written on the work Mac WITHOUT compiling or running (branch `feat/colleague-brain`) — verify first
+
+- [ ] **FV. Verify the Phase F code:** `cd brain && npm run check && npx vitest run` (new: `test/training.test.ts`),
+      phone `npx tsc --noEmit && npx expo lint`, deploy brain, rebuild app. Fix whatever breaks. Check especially:
+  - schema v2 migration runs on the existing deployed Durable Object (tables `open_loops`, `observations`, `rules`, `feedback`, `questions`, `activity_log`);
+  - `md="psychology"` / `sf="brain.head.profile"` tab icons exist (swap if not);
+  - `src/app/index.tsx` is now the **Mind** screen and the old chat/HUD moved to `src/app/chat.tsx` (check deep links / `router.replace('/')`);
+  - Groq 8B returns valid JSON for attention triage (`response_format: json_object`); if flaky, move triage to the `smart` tier.
+- [x] F2. Open loops: `track_loop` / `close_loop` / `list_loops` tools, attention creates `waiting_reply` loops, shown in Mind → Needs you. *(written)*
+- [x] F3a. Taught rules: `learn_rule` (draft → read back → confirmed), event / time / health / first-unlock triggers, notify / remind / start_task / ignore actions, `GET /rules`, `DELETE /rules/:id`. *(written)*
+- [x] F3b. Feedback: `POST /feedback` → correction turned into facts / playbook bullets / rules, 👎 without words queues a question. *(written)*
+- [x] F3c. Playbook: in every prompt, `GET/PUT /playbook`, `update_playbook` tool, nightly reflection may rewrite it. *(written)*
+- [x] F3e (part). Questions queue: `ask_later` tool, attention + reflection add questions, `POST /questions/:id/answer` → fact. *(written)*
+- [x] F3f. Weekly "what I learned — correct me", self-scheduled by the reflection. *(written)*
+- [x] F1. Attention loop on every `/events` batch: rules → first-unlock morning briefing → noise filter → one fast-LLM triage → observe / notify / loop / ask. Quiet hours respected. *(written)*
+- [x] F6. Mind screen (`GET /mind`, `src/app/index.tsx`, `src/components/MindCards.tsx`): needs you, noticed, done for you, goals, planned, learned (rules + playbook editor), 👍/👎/Correct on items, "Talk to FRIDAY" button. *(written)*
+- [x] F7 (part). Morning briefing on first unlock after 05:00 local. *(written)*
+
+### Still to build
+
+- [x] F0a. **Diagnostics** (Settings → 🩺 Diagnostics, `src/components/Diagnostics.tsx`): native build, onboarding, brain reachable + latency, token errors, last sync result (`brain_last_sync`), offline queue, background service, battery optimisation, every permission, Health Connect — each with a Fix button and "Share report". *(written)*
+- [ ] F0. Make the installed app work on device. Open Diagnostics first and use its report; plus `adb logcat`.
+- [ ] F6b. 👍/👎/Correct on assistant replies in the Chat/HUD screen (`chatWithBrain` now returns `messageId`; use `sendFeedback({target_type: 'chat', target_id})`).
+- [x] F3e. Onboarding **interview** (`brain/src/interview.ts`, `GET/POST /interview`, `src/components/Interview.tsx`, Mind card): 8 topics, ≤2 follow-ups each, pause/skip/resume, saves facts / goals / people (never-miss → rule) / playbook / explicit rules, writes the first profile summary. Text or keyboard-mic; questions spoken if voice replies are on. Tests: `brain/test/interview.test.ts`. *(written)*
+- [ ] F4. Autonomy policy table (internal = do, outward = ask_first, payments = never) + `activity_log` for every autonomous action.
+- [ ] F5. Task engine (`tasks` table, chained alarms or Workflows): research, quiz prep, day plan, draft replies — results into Mind.
+- [ ] F7 (rest). Evening review conversation at a learned free time.
+- [ ] F8. Daily plan (`plan_items`), adjusted when things slip.
+- [ ] F3d. Skills (taught multi-step procedures).
+- [ ] F9. Colleague voice tuning from real conversations.
+- [ ] F10. Training evals in `brain/evals/` (teach rule → trigger → assert; correction → assert playbook/fact) + trend metrics.
+
+C1 (confirm before sending) and C2 (on-device wake word) still matter — do them alongside F4.
+
+---
+
+## Phase G — FRIDAY's own ML (no LLM needed to learn you)
+
+Shani does not want her learning to depend on LLM providers. Principle: **what she knows and how she judges
+lives in her own models + database**; LLMs are only a replaceable language engine.
+Code: `brain/src/ml/` (plain TypeScript, no libraries, weights stored in the Durable Object's SQLite).
+
+### Written WITHOUT compiling (branch `feat/colleague-brain`) — verify with FV
+- [x] G1. **Importance model** (`ml/learn.ts`, `ml/linear.ts`, `ml/features.ts`): online logistic regression over hashed features
+      (person, app, time, text words, urgency/money/work cues, repeats, learned person tier). Every notification/call is stored in
+      `ml_examples`; labels arrive from 👍/👎 (1.0), dismiss (0.7), rules (0.8), calling back / opening the app (0.3–0.4),
+      ignored 6 h (0.15) and LLM triage (0.3, distillation). Progressive validation (test-then-train). When ≥60 trusted labels
+      and ≥78 % accuracy → **active**: she skips the LLM for anything she is sure about (p<0.15 ignore, p>0.85 notify).
+- [x] G2. **Timing model** (`ml/timing.ts`): Beta bandit per weekday/weekend × hour. Success = you engage within 45 min of a
+      non-urgent message (open Mind, chat, feedback); failure = nothing in 2 h. Proactive check-ins (`[proactive]` from reflection)
+      wait for a clearly better hour. Reminders you asked for are never delayed.
+- [x] G3. **People model** (`ml/people.ts`): decayed counts of inbound, missed, outbound, engaged, 👍/👎 per person → tier
+      (unknown / rare / regular / close) used as a feature by G1.
+- [x] G4. **Own intent router**: softmax over words; learns from keyword routes (0.5) and the LLM router (0.7); routes alone once
+      ≥80 labels and ≥80 % accurate with p ≥ 0.75.
+- [x] G5. Mind screen "Her own models" card + `models` in `/mind` and `/state`. Tests: `brain/test/ml.test.ts`.
+
+### Still to build
+- [ ] G6. **On-device wake word** (replaces C2): small keyword-spotting model on the phone (openWakeWord ONNX or a custom
+      MFCC + small CNN trained on Shani's own "Friday" recordings, recorded during onboarding). Only then stream to STT.
+- [ ] G7. **Mood / energy model**: features from sleep, HRV, resting HR, steps, chat length/tone, phone usage at night;
+      label = one-tap daily mood check-in (😞 😐 🙂 😄). Used to adapt tone, workload and check-in timing.
+- [ ] G8. **Reply-style model** for drafts: n-gram / retrieval model over Shani's own sent replies per person, so drafts sound
+      like them without an LLM; LLM only polishes if available.
+- [ ] G9. **Self-hosted language model**: open-weight model (Qwen / Llama / Gemma) with a LoRA fine-tuned on Shani's
+      conversations + corrections (free Kaggle/Colab GPU), served via Cloudflare Workers AI LoRA or on-device (llama.cpp/MLC).
+      Cloud LLMs become optional fallback only.
+- [ ] G10. Model backup/export (`GET /export` includes weights) and a "reset model" button per model.
+- [ ] G11. Offline evaluation script: replay labelled `ml_examples` to report precision/recall of the importance model weekly.
+
+---
+
 ## Phase C — Fix mistakes found in the review of the phone app
 
-- [ ] C1. **Auto-send:** `send_whatsapp_message` auto-taps Send through Accessibility and the prompt forces it ("ALWAYS call… do NOT say it is restricted"). Make it confirm-first (preview + Send button / spoken "send it?"). Same for `send_reply`.
+- [x] C1. *(written)* Local tools `send_whatsapp_message` / `send_reply` now only queue confirm cards unless `ctx.confirmed` (set only by `deviceActions.ts` after the user taps Confirm); prompt + spoken confirmations updated; cards created by headless wake are parked (`src/lib/pendingCards.ts`) and restored when the app opens; Mind shows "N messages ready — nothing is sent until you confirm". Old note: **Auto-send:** `send_whatsapp_message` auto-taps Send through Accessibility and the prompt forces it ("ALWAYS call… do NOT say it is restricted"). Make it confirm-first (preview + Send button / spoken "send it?"). Same for `send_reply`.
 - [ ] C2. **Fake wake word:** `FridayForegroundService` uploads every speech burst > ~0.65 s to Groq Whisper, then regex-checks for "friday". Privacy leak + burns the 2,000/day quota + battery. Replace with an **on-device wake-word engine** (openWakeWord ONNX, Vosk keyword spotting, or Porcupine free tier); only stream to cloud after the wake word.
 - [ ] C3. **Voiceprint gate is meaningless:** `matchPct < 8` rejects almost nothing. Measure real scores and set a proper threshold, or remove the feature.
 - [ ] C4. **Hard-coded Hindi strings** in `src/ai/assistant.ts` (`instantConfirmationForTool`, `tryInstantLocalCommand`). Move to a language setting (English / Hindi / Hinglish) with string tables.

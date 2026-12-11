@@ -11,7 +11,11 @@ export default function RootLayout() {
         <StatusBar style="auto" />
         <NativeTabs>
           <NativeTabs.Trigger name="index">
-            <NativeTabs.Trigger.Label>FRIDAY</NativeTabs.Trigger.Label>
+            <NativeTabs.Trigger.Label>Mind</NativeTabs.Trigger.Label>
+            <NativeTabs.Trigger.Icon sf="brain.head.profile" md="psychology" />
+          </NativeTabs.Trigger>
+          <NativeTabs.Trigger name="chat">
+            <NativeTabs.Trigger.Label>Chat</NativeTabs.Trigger.Label>
             <NativeTabs.Trigger.Icon sf="bubble.left.and.bubble.right.fill" md="chat" />
           </NativeTabs.Trigger>
           <NativeTabs.Trigger name="inbox">

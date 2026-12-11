@@ -8,6 +8,7 @@ import { askFridayFromAudio } from '../ai/assistant';
 import { DB_NAME, migrate } from './db';
 import { getAiCredentials, loadSettings } from './settings';
 import { speak } from './speech';
+import { parkCards } from './pendingCards';
 
 let dbPromise: Promise<SQLiteDatabase> | null = null;
 let busy = false;
@@ -90,6 +91,7 @@ async function runHeadlessWake(taskData: { wavPath?: string }) {
       FridayNotifications?.hideIsland();
       return;
     }
+    await parkCards(db, res.pendingReplies, res.actions);
 
     FridayNotifications?.showIsland('speaking', '', res.askTask ? 0 : 4000);
     if (res.askTask) {
@@ -106,6 +108,7 @@ async function runHeadlessWake(taskData: { wavPath?: string }) {
           isWake: false,
           isFollowUp: true,
         });
+        await parkCards(db, followRes.pendingReplies, followRes.actions);
         if (!followRes.ignored && followRes.text) {
           FridayNotifications?.showIsland('speaking', '', 4000);
           await speak(followRes.text);

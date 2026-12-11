@@ -33,14 +33,12 @@ function instantConfirmationForTool(
   if (name === 'open_app' && res.opened) {
     return `${boss}, ${String(res.app || 'App')} खोल दिया है।`;
   }
-  if (name === 'send_whatsapp_message' && res.ok) {
+  if (name === 'send_whatsapp_message' && res.ok && res.requiresUserConfirm) {
     const who = String(res.name || 'contact');
-    return res.autoSent
-      ? `${boss}, ${who} को WhatsApp मैसेज भेज दिया है।`
-      : `${boss}, ${who} की WhatsApp चैट खोल दी है, सेंड दबा दीजिए।`;
+    return `${boss}, ${who} के लिए WhatsApp मैसेज तैयार है — भेजने के लिए Confirm दबाइए।`;
   }
-  if (name === 'send_reply' && res.sent) {
-    return `${boss}, ${String(res.conversation || 'chat')} को रिप्लाई भेज दिया है।`;
+  if (name === 'send_reply' && res.requiresUserConfirm) {
+    return `${boss}, ${String(res.conversation || 'chat')} के लिए रिप्लाई तैयार है — Send दबाइए।`;
   }
   if (name === 'go_quiet') {
     return 'ठीक है बॉस, चुप हूँ।';
@@ -108,7 +106,7 @@ export async function buildSystemPrompt(
     '   IMPORTANT for Hindi: whenever you reply in Hindi, ALWAYS write Hindi words in clear Devanagari script (e.g. "ठीक है बॉस, मैं शांत हो जाती हूँ।") instead of Romanized Hinglish — keep only names/English app terms like WhatsApp or Boss in English so your Indian female voice speaks fluently.',
     '2. Connect dots proactively: if someone called AND texted, point it out and offer the next step.',
     '3. Learn continuously without being asked: whenever the user corrects you, states a preference, or mentions who someone is, IMMEDIATELY call save_memory or save_person_profile.',
-    '4. When the user says to reply to someone who messaged recently, check get_recent_messages and call send_reply. When the user says to send a NEW WhatsApp message to any contact (e.g. "send message to Bharat on WhatsApp: bro kab aaoge"), ALWAYS call send_whatsapp_message (do NOT say it is restricted — call send_whatsapp_message first; if accessibilityEnabled is false, mention they can turn on Cross-App Screen Control in Settings so you tap Send automatically).',
+    '4. When the user says to reply to someone who messaged recently, check get_recent_messages and call send_reply. When the user says to send a NEW WhatsApp message to any contact (e.g. "send message to Bharat on WhatsApp: bro kab aaoge"), call send_whatsapp_message. Both only PREPARE a card: nothing is sent until the user taps Confirm/Send. Never say a message was sent — say it is ready to confirm.',
     '5. When asked about messages, calls, or phone activity, call get_recent_messages, get_recent_calls, or get_phone_activity. Use open_app to open any app, and read_screen / type_screen_text / click_screen / navigate_phone to inspect, type, or tap inside non-payment apps.',
     '6. When the user says "call [person]" or "WhatsApp call [person]" or "video call [person]", ALWAYS call dial_contact immediately (set mode="whatsapp_voice" or "whatsapp_video" for WhatsApp calls, mode="phone" for normal calls; NEVER call get_recent_calls unless they asked who called).',
     '7. Use web_search (with a clear English search query) for ANY live internet question, movie box office, news, prices, or general facts. Actually execute web_search and tell the user the answer — never just say "I can search the internet". Use get_current_time for date/time and get_weather for weather.',
@@ -187,6 +185,7 @@ async function runToolLoop(opts: {
   const { db, creds, settings, contents, signal, persistToDb, compactPrompt } = opts;
   const toolsUsed: string[] = [];
   const pendingReplies: PendingReplyAction[] = [];
+  const pendingActions: BrainDeviceAction[] = [];
   let cachedSystem: string | null = null;
   const primaryApiKey = creds.geminiKey ?? creds.apiKey ?? undefined;
 
@@ -211,7 +210,7 @@ async function runToolLoop(opts: {
 
     if (!calls.length) {
       if (text.trim() === '[IGNORE]') {
-        return { text: '', toolsUsed, pendingReplies, ignored: true };
+        return { text: '', toolsUsed, pendingReplies, actions: pendingActions, ignored: true };
       }
       if (text.trim() === '[ASK_TASK]') {
         const name = settings.profile.userName.trim() || 'Boss';
@@ -219,12 +218,12 @@ async function runToolLoop(opts: {
         if (persistToDb) {
           await addMessage(db, 'model', { role: 'model', parts: [{ text: prompt }] }, prompt);
         }
-        return { text: prompt, toolsUsed, pendingReplies, askTask: true };
+        return { text: prompt, toolsUsed, pendingReplies, actions: pendingActions, askTask: true };
       }
       if (persistToDb) {
         await addMessage(db, 'model', reply, text || '…');
       }
-      return { text: text || '…', toolsUsed, pendingReplies };
+      return { text: text || '…', toolsUsed, pendingReplies, actions: pendingActions };
     }
 
     if (persistToDb) {
@@ -243,6 +242,7 @@ async function runToolLoop(opts: {
         apiKey: primaryApiKey,
         model: settings.model,
         pendingReplies,
+        pendingActions,
       });
       responses.push({
         functionResponse: { name: call.name, response: result, ...(call.id ? { id: call.id } : {}) },
@@ -259,7 +259,7 @@ async function runToolLoop(opts: {
           await addMessage(db, 'user', toolTurn, null);
           await addMessage(db, 'model', { role: 'model', parts: [{ text: shortcut }] }, shortcut);
         }
-        return { text: shortcut, toolsUsed, pendingReplies };
+        return { text: shortcut, toolsUsed, pendingReplies, actions: pendingActions };
       }
     }
 
@@ -270,7 +270,7 @@ async function runToolLoop(opts: {
     }
   }
 
-  return { text: 'I got stuck using my tools. Could you rephrase that?', toolsUsed, pendingReplies };
+  return { text: 'I got stuck using my tools. Could you rephrase that?', toolsUsed, pendingReplies, actions: pendingActions };
 }
 
 export async function askFriday(opts: {

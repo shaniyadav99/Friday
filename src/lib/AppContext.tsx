@@ -11,6 +11,7 @@ import { migrateLocalMemoriesToBrain } from './brain';
 import { syncBrainNow } from './brainSync';
 import { getAiCredentials, getBrainConfig, loadSettings, type AppSettings } from './settings';
 import { speak } from './speech';
+import { takeParkedCards } from './pendingCards';
 
 export type AssistantPhase = 'idle' | 'listening' | 'thinking' | 'speaking';
 
@@ -68,6 +69,21 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     reload();
   }, [reload]);
+
+  // Confirm cards created by the headless wake runner while the UI was closed.
+  const restoreParkedCards = useCallback(async () => {
+    const parked = await takeParkedCards(db).catch(() => ({ replies: [], actions: [] }));
+    if (parked.replies.length) setIslandPendingReplies((prev) => [...prev, ...parked.replies]);
+    if (parked.actions.length) setIslandBrainActions((prev) => [...prev, ...parked.actions]);
+  }, [db]);
+
+  useEffect(() => {
+    void restoreParkedCards();
+    const sub = AppState.addEventListener('change', (s) => {
+      if (s === 'active') void restoreParkedCards();
+    });
+    return () => sub.remove();
+  }, [restoreParkedCards]);
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', (nextState) => {

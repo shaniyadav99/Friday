@@ -27,6 +27,7 @@ import {
   setConversationStatus,
   syncCapturedMessages,
 } from '../lib/messages';
+import type { BrainDeviceAction } from '../lib/brain';
 import {
   getRecentCalls,
   getRecentPhoneEvents,
@@ -50,6 +51,13 @@ export type ToolContext = {
   apiKey?: string;
   model?: string;
   pendingReplies?: PendingReplyAction[];
+  /** Outward actions (WhatsApp messages) waiting for the user's Confirm tap. */
+  pendingActions?: BrainDeviceAction[];
+  /**
+   * true ONLY when the user already tapped Confirm/Send on a card (deviceActions.ts).
+   * Without it, outward tools never send — they queue a confirm card instead (ROADMAP C1).
+   */
+  confirmed?: boolean;
 };
 
 type Handler = (args: Record<string, unknown>, ctx: ToolContext) => Promise<Record<string, unknown>>;
@@ -543,8 +551,9 @@ const TOOLS: { decl: FunctionDeclaration; run: Handler }[] = [
     decl: {
       name: 'send_reply',
       description:
-        'Immediately send a WhatsApp/SMS quick reply to a contact when the user explicitly commands you to reply to them ' +
-        '(e.g. "check WhatsApp message of Bharat and reply him I am busy").',
+        'Prepare a WhatsApp/SMS quick reply to a contact who messaged recently ' +
+        '(e.g. "check WhatsApp message of Bharat and reply him I am busy"). ' +
+        'It is NOT sent until the user taps Send on the card — tell them it is ready to send.',
       parameters: {
         type: 'object',
         properties: {
@@ -554,7 +563,7 @@ const TOOLS: { decl: FunctionDeclaration; run: Handler }[] = [
         required: ['contact', 'reply_text'],
       },
     },
-    run: async (args, { db, pendingReplies }) => {
+    run: async (args, { db, pendingReplies, confirmed }) => {
       if (!nativeAvailable) return { sent: false, error: 'Quick reply needs the FRIDAY Android build.' };
       await syncCapturedMessages(db);
       const target = String(args.contact ?? '').trim().toLowerCase();
@@ -590,6 +599,20 @@ const TOOLS: { decl: FunctionDeclaration; run: Handler }[] = [
         return { sent: false, error: `The notification from ${conversation} has no active reply button right now.` };
       }
 
+      // Never send on the model's say-so: queue an editable card; the user taps Send.
+      if (!confirmed) {
+        pendingReplies?.push({
+          app,
+          appLabel: appName(app),
+          conversation,
+          incomingPreview: preview,
+          notifKey,
+          canReply,
+          replyText,
+        });
+        return { sent: false, queued: true, requiresUserConfirm: true, conversation, app: appName(app), replyText };
+      }
+
       try {
         await sendQuickReply(notifKey, replyText);
         await saveSentReply(db, {
@@ -619,8 +642,8 @@ const TOOLS: { decl: FunctionDeclaration; run: Handler }[] = [
     decl: {
       name: 'send_whatsapp_message',
       description:
-        'Send a NEW WhatsApp message to any contact (even if they did not send a recent notification). ' +
-        'Looks up the contact phone number, opens their WhatsApp chat with the message pre-filled, and auto-taps Send if Accessibility Screen Control is enabled.',
+        'Prepare a NEW WhatsApp message to any contact (even if they did not message recently). ' +
+        'Shows the user a card with the message; only when they tap Confirm does FRIDAY open the chat and send it. Tell them it is ready to confirm.',
       parameters: {
         type: 'object',
         properties: {
@@ -630,12 +653,16 @@ const TOOLS: { decl: FunctionDeclaration; run: Handler }[] = [
         required: ['contact', 'message'],
       },
     },
-    run: async (args, { db }) => {
+    run: async (args, { db, pendingActions, confirmed }) => {
       if (!FridayNotifications) return { ok: false, error: 'Needs the FRIDAY Android build.' };
       const contactQuery = String(args.contact ?? '').trim();
       const message = String(args.message ?? '').trim();
       if (!contactQuery || !message) return { ok: false, error: 'contact and message required' };
       const resolved = await resolvePhoneTarget(db, contactQuery);
+      if (!confirmed) {
+        pendingActions?.push({ type: 'send_whatsapp', contact: resolved?.name || contactQuery, message });
+        return { ok: true, queued: true, requiresUserConfirm: true, name: resolved?.name || contactQuery, message };
+      }
       return FridayNotifications.sendWhatsAppMessage(resolved?.phone || contactQuery, message);
     },
   },
