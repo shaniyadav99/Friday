@@ -8,7 +8,7 @@ export { FridayBrain } from './brain';
 const json = (data: unknown, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json; charset=utf-8' } });
 
-function authorized(req: Request, env: Env) {
+export function authorized(req: Request, env: Env) {
   const expected = env.FRIDAY_TOKEN ?? '';
   const got = (req.headers.get('Authorization') ?? '').replace(/^Bearer\s+/i, '');
   if (!expected || got.length !== expected.length) return false;

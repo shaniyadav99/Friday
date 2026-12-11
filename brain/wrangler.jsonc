@@ -2,7 +2,7 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "friday-brain",
   "main": "src/index.ts",
-  "compatibility_date": "2026-10-01",
+  "compatibility_date": "2026-08-22",
   "observability": { "enabled": true },
 
   // One Durable Object = FRIDAY's mind: SQLite memory + self-set alarms (no fixed crons).
@@ -15,9 +15,9 @@
   "vars": {
     "USER_NAME": "Shani",
     "TIMEZONE": "Asia/Kolkata",
-    "MODEL_GROQ_FAST": "llama-3.1-8b-instant",
+    "MODEL_GROQ_FAST": "qwen/qwen3.8-27b",
     "MODEL_GROQ_SMART": "openai/gpt-oss-120b",
-    "MODEL_GEMINI": "gemini-2.5-flash",
-    "MODEL_OPENROUTER": "deepseek/deepseek-chat-v3-0324:free"
+    "MODEL_GEMINI": "gemini-3.5-flash-lite",
+    "MODEL_OPENROUTER": "openrouter/free"
   }
 }

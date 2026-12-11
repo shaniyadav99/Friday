@@ -78,7 +78,10 @@ export const TOOLS: Record<string, Tool> = {
     run: (a, { now, tz, schedule }) => {
       let at: number | null = null;
       if (Number.isFinite(Number(a.in_minutes)) && Number(a.in_minutes) > 0) at = now + Number(a.in_minutes) * 60_000;
-      else if (typeof a.local_time === 'string' && /^\d{1,2}:\d{2}$/.test(a.local_time)) at = nextLocalTime(a.local_time, tz, now);
+      else if (typeof a.local_time === 'string' && /^\d{1,2}:\d{2}$/.test(a.local_time)) {
+        const [h, m] = a.local_time.split(':').map(Number);
+        if (h >= 0 && h < 24 && m >= 0 && m < 60) at = nextLocalTime(a.local_time, tz, now);
+      }
       if (!at) return { ok: false, error: 'Give in_minutes or local_time (HH:MM).' };
       const id = schedule(at, 'checkin', String(a.agent ?? 'companion'), String(a.reason ?? ''));
       return { ok: true, id, at: fmtLocal(at, tz) };
@@ -115,7 +118,13 @@ export const TOOLS: Record<string, Tool> = {
           "SELECT type, ts, data FROM events WHERE ts >= ? AND type IN ('notification','call') ORDER BY ts DESC LIMIT 15",
           now - hours * HOUR,
         )
-        .map((e) => ({ type: e.type, at: new Date(e.ts).toISOString(), data: JSON.parse(e.data) }));
+        .map((e) => {
+          let data: unknown = {};
+          try {
+            data = JSON.parse(e.data);
+          } catch {}
+          return { type: e.type, at: new Date(e.ts).toISOString(), data };
+        });
       return { hours, counts, latest };
     },
   },
@@ -209,7 +218,9 @@ export const TOOLS: Record<string, Tool> = {
         Number(a.id),
       );
       if (!t) return { ok: false, error: 'No such topic' };
-      const q = Math.max(0, Math.min(5, Number(a.quality)));
+      const rawQ = Number(a.quality);
+      if (!Number.isFinite(rawQ)) return { ok: false, error: 'quality must be a number 0..5' };
+      const q = Math.max(0, Math.min(5, rawQ));
       let ease = Math.max(1.3, t.ease + (0.1 - (5 - q) * (0.08 + (5 - q) * 0.02)));
       let interval = q < 3 ? 1 : t.reviews === 0 ? 1 : t.reviews === 1 ? 3 : Math.round(t.interval_days * ease);
       if (q < 3) ease = Math.max(1.3, ease - 0.2);
@@ -251,7 +262,13 @@ export const TOOLS: Record<string, Tool> = {
       ['title', 'body'],
     ),
     run: (a, { store, now }) => ({
-      id: store.insert('INSERT INTO notes (ts, title, body, sources) VALUES (?, ?, ?, ?)', now, String(a.title), String(a.body), String(a.sources ?? '')),
+      id: store.insert(
+        'INSERT INTO notes (ts, title, body, sources) VALUES (?, ?, ?, ?)',
+        now,
+        String(a.title ?? ''),
+        String(a.body ?? ''),
+        String(a.sources ?? ''),
+      ),
     }),
   },
   search_notes: {
@@ -259,8 +276,8 @@ export const TOOLS: Record<string, Tool> = {
     run: (a, { store }) =>
       store.all(
         'SELECT id, ts, title, substr(body, 1, 600) AS body, sources FROM notes WHERE title LIKE ? OR body LIKE ? ORDER BY ts DESC LIMIT 5',
-        `%${String(a.query)}%`,
-        `%${String(a.query)}%`,
+        `%${String(a.query ?? '')}%`,
+        `%${String(a.query ?? '')}%`,
       ),
   },
 

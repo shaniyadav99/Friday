@@ -1,0 +1,62 @@
+[
+  {
+    "id": "res-1",
+    "prompt": "Research the latest React 19 compiler status and save a note",
+    "expectAgent": "researcher",
+    "expectAnyTools": ["web_search", "save_note"]
+  },
+  {
+    "id": "res-2",
+    "prompt": "Look up Cloudflare Workers Durable Objects SQLite pricing on the free tier",
+    "expectAgent": "researcher",
+    "expectAnyTools": ["web_search"]
+  },
+  {
+    "id": "res-3",
+    "prompt": "Compare Vitest and Jest for TypeScript projects in 2026",
+    "expectAgent": "researcher",
+    "expectAnyTools": ["web_search"]
+  },
+  {
+    "id": "res-4",
+    "prompt": "Find out what the best open-source on-device wake word engines are for Android",
+    "expectAgent": "researcher",
+    "expectAnyTools": ["web_search"]
+  },
+  {
+    "id": "res-5",
+    "prompt": "Check my saved research notes for anything about React",
+    "expectAgent": "researcher",
+    "expectAnyTools": ["search_notes"]
+  },
+  {
+    "id": "res-6",
+    "prompt": "Investigate Android Health Connect permissions needed for background sleep sync",
+    "expectAgent": "researcher",
+    "expectAnyTools": ["web_search"]
+  },
+  {
+    "id": "res-7",
+    "prompt": "What is the latest news on WebGPU support in mobile browsers?",
+    "expectAgent": "researcher",
+    "expectAnyTools": ["web_search"]
+  },
+  {
+    "id": "res-8",
+    "prompt": "Write a short report on Groq vs Gemini free tier rate limits and save it as a note",
+    "expectAgent": "researcher",
+    "expectAnyTools": ["web_search", "save_note"]
+  },
+  {
+    "id": "res-9",
+    "prompt": "Look up what SM-2 spaced repetition algorithm does and cite sources",
+    "expectAgent": "researcher",
+    "expectAnyTools": ["web_search"]
+  },
+  {
+    "id": "res-10",
+    "prompt": "Find out if Expo SDK 58 supports React Native New Architecture by default",
+    "expectAgent": "researcher",
+    "expectAnyTools": ["web_search"]
+  }
+]

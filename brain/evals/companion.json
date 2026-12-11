@@ -1,0 +1,62 @@
+[
+  {
+    "id": "comp-1",
+    "prompt": "Remind me in 15 minutes to stretch my back",
+    "expectAgent": "companion",
+    "expectAnyTools": ["schedule_checkin"]
+  },
+  {
+    "id": "comp-2",
+    "prompt": "Remember that my best friend Aman lives in Pune",
+    "expectAgent": "companion",
+    "expectAnyTools": ["remember"]
+  },
+  {
+    "id": "comp-3",
+    "prompt": "Where does my friend Aman live?",
+    "expectAgent": "companion",
+    "expectReplyIncludesAny": ["Pune"]
+  },
+  {
+    "id": "comp-4",
+    "prompt": "What reminders or check-ins do I have coming up?",
+    "expectAgent": "companion",
+    "expectAnyTools": ["list_checkins"]
+  },
+  {
+    "id": "comp-5",
+    "prompt": "Yaar aaj mood thoda off hai, bahut lamba din tha",
+    "expectAgent": "companion"
+  },
+  {
+    "id": "comp-6",
+    "prompt": "What did I miss on my phone in the last few hours?",
+    "expectAgent": "companion",
+    "expectAnyTools": ["recent_activity"]
+  },
+  {
+    "id": "comp-7",
+    "prompt": "What time do I usually wake up according to what you know?",
+    "expectAgent": "companion",
+    "expectAnyTools": ["get_routine"]
+  },
+  {
+    "id": "comp-8",
+    "prompt": "By the way, I actually hate black coffee now, I only drink masala chai",
+    "expectAgent": "companion",
+    "expectAnyTools": ["remember", "recall", "forget"]
+  },
+  {
+    "id": "comp-9",
+    "prompt": "Hey FRIDAY, quick voice check — what time is it right now?",
+    "voice": true,
+    "expectAgent": "companion",
+    "maxSentences": 4
+  },
+  {
+    "id": "comp-10",
+    "prompt": "Cancel my stretch reminder if there is one scheduled",
+    "expectAgent": "companion",
+    "expectAnyTools": ["list_checkins", "cancel_checkin"]
+  }
+]

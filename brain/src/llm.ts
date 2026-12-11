@@ -79,9 +79,25 @@ export async function complete(env: Env, opts: CompleteOpts): Promise<Completion
       continue;
     }
 
+    const messages =
+      p.name === 'gemini'
+        ? opts.messages.map((m) =>
+            m.tool_calls?.length
+              ? {
+                  ...m,
+                  tool_calls: m.tool_calls.map((tc) =>
+                    tc.extra_content?.google?.thought_signature
+                      ? tc
+                      : { ...tc, extra_content: { google: { thought_signature: 'skip_thought_signature_validator' } } },
+                  ),
+                }
+              : m,
+          )
+        : opts.messages;
+
     const body: Record<string, unknown> = {
       model: p.model,
-      messages: opts.messages,
+      messages,
       temperature: opts.temperature ?? 0.6,
       max_tokens: opts.maxTokens ?? 1024,
     };
@@ -115,7 +131,7 @@ export async function complete(env: Env, opts: CompleteOpts): Promise<Completion
       choices?: { message?: { content?: string | null; tool_calls?: ChatMessage['tool_calls'] } }[];
     };
     const msg = json.choices?.[0]?.message;
-    if (!msg) {
+    if (!msg || (!msg.content && !msg.tool_calls?.length)) {
       errors.push(`${cdKey}: empty response`);
       continue;
     }

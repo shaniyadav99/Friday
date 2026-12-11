@@ -72,10 +72,10 @@ If `wrangler types` complains about `compatibility_date`, set it in `wrangler.js
 "vars": {
   "USER_NAME": "Shani",           // what FRIDAY calls you
   "TIMEZONE": "Asia/Kolkata",     // IANA time zone, used for routine learning
-  "MODEL_GROQ_FAST": "llama-3.1-8b-instant",
+  "MODEL_GROQ_FAST": "qwen/qwen3.8-27b",
   "MODEL_GROQ_SMART": "openai/gpt-oss-120b",
-  "MODEL_GEMINI": "gemini-2.5-flash",
-  "MODEL_OPENROUTER": "deepseek/deepseek-chat-v3-0324:free"
+  "MODEL_GEMINI": "gemini-3.5-flash-lite",
+  "MODEL_OPENROUTER": "openrouter/free"
 }
 ```
 

@@ -1,0 +1,58 @@
+[
+  {
+    "id": "teach-1",
+    "prompt": "Teach me sliding window pattern in DSA with a small example",
+    "expectAgent": "teacher",
+    "forbidReplyIncludes": ["function maxSum", "class Solution"]
+  },
+  {
+    "id": "teach-2",
+    "prompt": "I am learning consistent hashing for system design, add it to my revision topics",
+    "expectAgent": "teacher",
+    "expectAnyTools": ["add_topic"]
+  },
+  {
+    "id": "teach-3",
+    "prompt": "Which topics are due for revision right now?",
+    "expectAgent": "teacher",
+    "expectAnyTools": ["due_reviews"]
+  },
+  {
+    "id": "teach-4",
+    "prompt": "Quiz me on JavaScript closures",
+    "expectAgent": "teacher"
+  },
+  {
+    "id": "teach-5",
+    "prompt": "Give me hints on how to solve LeetCode 3sum without giving me the code solution",
+    "expectAgent": "teacher",
+    "forbidReplyIncludes": ["```"]
+  },
+  {
+    "id": "teach-6",
+    "prompt": "Explain React reconciliation in simple terms, then ask me one check question",
+    "expectAgent": "teacher"
+  },
+  {
+    "id": "teach-7",
+    "prompt": "I recalled consistent hashing with some effort today (rating 3 out of 5), record my review",
+    "expectAgent": "teacher",
+    "expectAnyTools": ["due_reviews", "review_topic"]
+  },
+  {
+    "id": "teach-8",
+    "prompt": "Mujhe binary search on answer concept samjhao",
+    "expectAgent": "teacher"
+  },
+  {
+    "id": "teach-9",
+    "prompt": "What is the CAP theorem? Explain with a real-world analogy",
+    "expectAgent": "teacher"
+  },
+  {
+    "id": "teach-10",
+    "prompt": "Give me a quick 2-minute DSA practice prompt I can think through while commuting",
+    "expectAgent": "teacher",
+    "forbidReplyIncludes": ["```"]
+  }
+]

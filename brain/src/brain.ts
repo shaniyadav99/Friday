@@ -203,7 +203,7 @@ export class FridayBrain extends DurableObject<Env> {
         // Don't wake the user for non-urgent things — push to after their usual wake-up.
         const routine = computeRoutine(this.store, this.tz, now);
         if (isLikelyAsleep(routine, now, this.tz)) {
-          const later = nextLocalTime(wakeTime(routine), this.tz, now) + 20 * 60_000;
+          const later = nextLocalTime(wakeTime(routine, now, this.tz), this.tz, now) + 20 * 60_000;
           this.store.run('UPDATE wakeups SET at = ? WHERE id = ?', later, w.id);
           continue;
         }

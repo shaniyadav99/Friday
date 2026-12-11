@@ -59,10 +59,15 @@ export const SPECIALISTS: Record<AgentName, Specialist> = {
 };
 
 const KEYWORDS: [AgentName, RegExp][] = [
-  ['health', /\b(heart|bpm|pulse|sleep|slept|spo2|oxygen|steps|hrv|stress|tired|fever|health|band|watch|workout|exercise|calorie|weight)\b|नींद|थका|सेहत/i],
-  ['researcher', /\b(research|find out|look up|investigate|compare|latest|news|what is the best|sources?|report on)\b/i],
+  ['researcher', /\b(research|find out|look up|investigate|latest|news|what is the best|sources?|report on)\b/i],
+  ['companion', /\b(remind(?:er|ers)?|check-?ins?)\b/i],
+  ['coach', /\b(goals?|habits?|plan my|motivat\w*|accountab\w*|procrastinat\w*|discipline|productiv\w*|focus|career|progress)\b/i],
+  [
+    'health',
+    /\b(heart|bpm|pulse|sleep|slept|spo2|oxygen|hrv|stress|tired|fever|health|smartwatch|wristband|wearable|workout|exercise|calorie|calories|weight|step count)\b|(?:fitness|smart|mi|wrist|health)\s*(?:band|watch)|(?:my|daily|how many|today'?s?)\s+steps?\b|\b\d+\s*steps\b|नींद|थका|सेहत/i,
+  ],
+  ['researcher', /\bcompare\b/i],
   ['teacher', /\b(teach|explain|quiz|learn|lesson|practice|dsa|leetcode|system design|concept|revise|revision)\b|पढ़ा|सिखा/i],
-  ['coach', /\b(goal|habit|plan my|routine|motivat|accountab|procrastinat|discipline|productiv|focus|career|progress)\b/i],
 ];
 
 /** Fast routing: keyword hit first (free), otherwise a tiny LLM call, fallback companion. */
@@ -72,7 +77,7 @@ export async function routeTurn(env: Env, text: string): Promise<AgentName> {
     const { message } = await complete(env, {
       tier: 'fast',
       temperature: 0,
-      maxTokens: 20,
+      maxTokens: 128,
       messages: [
         {
           role: 'system',

@@ -126,14 +126,19 @@ export function isLikelyAsleep(r: RoutineModel, ts: number, tz: string) {
     return h * 60 + m;
   };
   const sleep = (toMin(sleepStr, 23 * 60 + 30) + 30) % 1440;
-  const wake = toMin(wakeStr, 7 * 60) - 15;
+  const wake = (toMin(wakeStr, 7 * 60) - 15 + 1440) % 1440;
   const now = p.hour * 60 + p.minute;
   return sleep > wake ? now >= sleep || now < wake : now >= sleep && now < wake;
 }
 
 /** Next local HH:MM after the learned wake-up time (used to postpone non-urgent messages). */
-export function wakeTime(r: RoutineModel) {
-  return r.weekday.wake ?? '07:30';
+export function wakeTime(r: RoutineModel, ts?: number, tz?: string) {
+  if (ts != null && tz) {
+    const p = localParts(ts, tz);
+    const morningDow = p.hour < 12 ? p.dow : localParts(ts + 12 * 3_600_000, tz).dow;
+    if (morningDow === 0 || morningDow === 6) return r.weekend.wake ?? r.weekday.wake ?? '07:30';
+  }
+  return r.weekday.wake ?? r.weekend.wake ?? '07:30';
 }
 
 /** When to wake up for the nightly reflection: ~1h after usual sleep, else 02:30. */

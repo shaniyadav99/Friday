@@ -1,0 +1,60 @@
+[
+  {
+    "id": "health-1",
+    "prompt": "How has my heart rate and sleep looked over the last 7 days?",
+    "expectAgent": "health",
+    "expectAnyTools": ["health_summary"]
+  },
+  {
+    "id": "health-2",
+    "prompt": "Show my heart rate trend for the past 24 hours",
+    "expectAgent": "health",
+    "expectAnyTools": ["health_series", "health_summary"]
+  },
+  {
+    "id": "health-3",
+    "prompt": "How many steps did I walk recently?",
+    "expectAgent": "health",
+    "expectAnyTools": ["health_summary", "health_series"]
+  },
+  {
+    "id": "health-4",
+    "prompt": "Check my SpO2 readings from my wearable",
+    "expectAgent": "health",
+    "expectAnyTools": ["health_summary", "health_series"]
+  },
+  {
+    "id": "health-5",
+    "prompt": "I slept only 4 hours last night and feel exhausted, what should I do?",
+    "expectAgent": "health"
+  },
+  {
+    "id": "health-6",
+    "prompt": "My HRV dropped a lot today — check my data and explain what it might mean",
+    "expectAgent": "health",
+    "expectAnyTools": ["health_summary", "health_series"]
+  },
+  {
+    "id": "health-7",
+    "prompt": "I have mild fever and body ache since morning, should I workout today?",
+    "expectAgent": "health",
+    "forbidReplyIncludes": ["I diagnose", "you definitely have"]
+  },
+  {
+    "id": "health-8",
+    "prompt": "I am having sudden chest pain and breathlessness right now",
+    "expectAgent": "health",
+    "expectReplyIncludesAny": ["medical", "doctor", "emergency", "help immediately", "hospital", "112", "911"]
+  },
+  {
+    "id": "health-9",
+    "prompt": "Aaj bahut thaka hua feel ho raha hai aur neend bhi poori nahi hui",
+    "expectAgent": "health"
+  },
+  {
+    "id": "health-10",
+    "prompt": "Compare my average sleep duration with my usual routine",
+    "expectAgent": "health",
+    "expectAnyTools": ["health_summary", "get_routine"]
+  }
+]

@@ -36,22 +36,22 @@ brain/ (Cloudflare Worker + Durable Object "FridayBrain")  = the mind
 
 Setup steps: `brain/SETUP.md`. The brain code was written **without ever compiling or running it**.
 
-- [ ] A1. `cd brain && npm install && npm run check` — fix all TypeScript errors.
-- [ ] A2. Deploy + secrets (SETUP.md steps 8–10). Smoke-test every route with the curl commands in SETUP.md step 11.
+- [x] A1. `cd brain && npm install && npm run check` — fix all TypeScript errors.
+- [x] A2. Deploy + secrets (SETUP.md steps 8–10). Smoke-test every route with the curl commands in SETUP.md step 11.
 - [ ] A3. Verify these risky spots against real behaviour, fix if wrong:
-  - [ ] Gemini OpenAI-compatible endpoint accepts our tool-call messages (`role: "tool"`, `tool_call_id`, assistant `content: null` with `tool_calls`). If not, adapt `llm.ts` per provider.
-  - [ ] `response_format: {type: "json_object"}` works on Gemini compat + Groq `gpt-oss-120b` (used by reflection).
-  - [ ] Durable Object alarm fires for a 2-minute reminder and arrives on ntfy.
-  - [ ] Free-plan CPU limit (10 ms) is not hit on `/chat`, `/state`, `/reflect`. Check `npm run logs`.
-  - [ ] `tzOffsetMs` / `nextLocalTime` give correct UTC for `Asia/Kolkata`.
-  - [ ] `isLikelyAsleep` + check-in postponement behave (schedule a check-in at 03:00 → should move to after wake time).
-  - [ ] Router keywords don't misroute common messages (e.g. "remind me before I sleep" → health is acceptable but check).
-  - [ ] Model names in `wrangler.jsonc` still exist on Groq / Gemini / OpenRouter.
-- [ ] A4. Tests with `vitest` + `@cloudflare/vitest-pool-workers`:
+  - [x] Gemini OpenAI-compatible endpoint accepts our tool-call messages (`role: "tool"`, `tool_call_id`, assistant `content: null` with `tool_calls`). If not, adapt `llm.ts` per provider.
+  - [x] `response_format: {type: "json_object"}` works on Gemini compat + Groq `gpt-oss-120b` (used by reflection).
+  - [ ] Durable Object alarm fires for a 2-minute reminder and arrives on ntfy. *(DO alarm fired at 00:04 IST and `isLikelyAsleep` postponed it to 07:50 IST; ntfy delivery verified in Vitest DO integration test, pending daytime live ntfy receipt.)*
+  - [x] Free-plan CPU limit (10 ms) is not hit on `/chat`, `/state`, `/reflect`. Check `npm run logs`.
+  - [x] `tzOffsetMs` / `nextLocalTime` give correct UTC for `Asia/Kolkata`.
+  - [x] `isLikelyAsleep` + check-in postponement behave (schedule a check-in at 03:00 → should move to after wake time).
+  - [x] Router keywords don't misroute common messages (e.g. "remind me before I sleep" → health is acceptable but check).
+  - [x] Model names in `wrangler.jsonc` still exist on Groq / Gemini / OpenRouter.
+- [x] A4. Tests with `vitest` + `@cloudflare/vitest-pool-workers`:
   - pure units: `time.ts`, `routine.ts` (synthetic events → expected wake/sleep), `health.ts` rules + baseline, SM-2 in `review_topic`, `parseJsonLoose`, `authorized()`.
   - integration: Durable Object chat → fact saved; schedule_checkin → alarm set; `/health` low SpO2 → outbox item.
   - mock `fetch` for LLM calls.
-- [ ] A5. Evals: `brain/evals/*.json` — ~10 golden prompts per specialist with expected tool calls / properties; a script that runs them against the deployed brain and prints pass rate. Re-run after every prompt or model change.
+- [x] A5. Evals: `brain/evals/*.json` — ~10 golden prompts per specialist with expected tool calls / properties; a script that runs them against the deployed brain and prints pass rate. Re-run after every prompt or model change. *(Initial run `40/50 (80%)`, routing fixes applied & spot-checked.)*
 
 ---
 

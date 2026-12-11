@@ -1,0 +1,59 @@
+[
+  {
+    "id": "coach-1",
+    "prompt": "Set a goal for me: finish 60 LeetCode medium problems in 60 days",
+    "expectAgent": "coach",
+    "expectAnyTools": ["set_goal"]
+  },
+  {
+    "id": "coach-2",
+    "prompt": "Show me my active goals and progress",
+    "expectAgent": "coach",
+    "expectAnyTools": ["list_goals"]
+  },
+  {
+    "id": "coach-3",
+    "prompt": "I keep procrastinating on my system design prep every evening",
+    "expectAgent": "coach"
+  },
+  {
+    "id": "coach-4",
+    "prompt": "Help me plan my routine so I study 1 hour before work",
+    "expectAgent": "coach",
+    "expectAnyTools": ["get_routine", "set_goal", "schedule_checkin"]
+  },
+  {
+    "id": "coach-5",
+    "prompt": "I finished 5 more DSA problems today, update my progress and hold me accountable tomorrow at 21:00",
+    "expectAgent": "coach",
+    "expectAnyTools": ["list_goals", "update_goal", "schedule_checkin"]
+  },
+  {
+    "id": "coach-6",
+    "prompt": "I want to build a habit of reading 20 pages every night",
+    "expectAgent": "coach",
+    "expectAnyTools": ["set_goal", "remember"]
+  },
+  {
+    "id": "coach-7",
+    "prompt": "Be honest — am I making enough progress on my career goals?",
+    "expectAgent": "coach",
+    "expectAnyTools": ["list_goals"]
+  },
+  {
+    "id": "coach-8",
+    "prompt": "Give me motivation, I feel like skipping my study session today",
+    "expectAgent": "coach"
+  },
+  {
+    "id": "coach-9",
+    "prompt": "How can I stay focused during deep work blocks without checking my phone?",
+    "expectAgent": "coach"
+  },
+  {
+    "id": "coach-10",
+    "prompt": "Check my sleep and energy before suggesting a workout habit plan",
+    "expectAgent": ["coach", "health"],
+    "expectAnyTools": ["health_summary", "get_routine"]
+  }
+]

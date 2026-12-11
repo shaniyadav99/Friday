@@ -112,6 +112,8 @@ Rules for checkins: 0-3 for the next day, only when genuinely helpful (follow up
   let scheduled = 0;
   for (const c of (out.checkins ?? []).slice(0, 3)) {
     if (!c?.reason || !/^\d{1,2}:\d{2}$/.test(c.local_time ?? '')) continue;
+    const [ch, cm] = c.local_time.split(':').map(Number);
+    if (ch < 0 || ch >= 24 || cm < 0 || cm >= 60) continue;
     const at = nextLocalTime(c.local_time, tz, now);
     if (at - now > 36 * 3_600_000 || isLikelyAsleep(routine, at, tz)) continue;
     const agent = AGENTS.includes(c.agent as AgentName) ? (c.agent as AgentName) : 'companion';
