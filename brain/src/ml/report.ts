@@ -72,7 +72,7 @@ export function retrainImportance(store: Store, limit = 3000) {
 const EXPORT_TABLES = [
   'kv', 'chat', 'facts', 'episodes', 'events', 'health', 'wakeups', 'outbox', 'goals', 'goal_logs', 'topics', 'notes',
   'open_loops', 'observations', 'rules', 'feedback', 'questions', 'activity_log', 'ml_examples', 'person_stats', 'reachouts',
-  'tasks', 'plan_items', 'mood_log', 'llm_usage',
+  'tasks', 'plan_items', 'mood_log', 'llm_usage', 'skills',
 ];
 
 /** Everything FRIDAY knows, as JSON (the user's own data; includes model weights in kv). */

@@ -189,6 +189,11 @@ export async function getMemories(db: SQLiteDatabase) {
   return db.getAllAsync<Memory>('SELECT * FROM memories ORDER BY id ASC');
 }
 
+/** Newest `limit` memories (oldest first) — keeps prompts bounded (ROADMAP C6). */
+export async function getRecentMemories(db: SQLiteDatabase, limit = 60) {
+  return db.getAllAsync<Memory>('SELECT * FROM (SELECT * FROM memories ORDER BY id DESC LIMIT ?) ORDER BY id ASC', limit);
+}
+
 export async function deleteMemory(db: SQLiteDatabase, id: number) {
   await db.runAsync('DELETE FROM memories WHERE id = ?', id);
 }

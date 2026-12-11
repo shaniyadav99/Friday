@@ -1,16 +1,28 @@
-# FRIDAY — personal AI assistant (Android)
+# FRIDAY — a personal AI colleague (Android)
 
-A personal assistant inspired by Tony Stark's FRIDAY. React Native (Expo) app with Google Gemini as the brain.
+FRIDAY is a coach, teacher, researcher, health monitor and companion that **learns you by herself and can be trained**:
+teach her rules ("whenever Mom calls twice, tell me right away"), correct anything with 👍 / 👎 / Correct, edit her
+playbook, answer her questions. She plans your day, works on research and quizzes on her own, checks in at moments you
+usually respond, and never sends anything to other people without your confirmation.
+
+- **Phone app** (this repo, Expo / React Native) — sensors, voice and hands. Home screen = **Mind**: what she is working on,
+  what needs you, what she noticed, today's plan, what she did for you, and what she has learned.
+- **Brain** (`brain/`, Cloudflare Worker + Durable Object, free tier) — always-on memory, learning and agents.
+  Free LLMs (Groq / Gemini / OpenRouter) are only her language engine; her judgement lives in her own ML models and data.
+
+Docs: [`ROADMAP.md`](ROADMAP.md) (status + what is next) · [`docs/COLLEAGUE_BRAIN.md`](docs/COLLEAGUE_BRAIN.md) (design) ·
+[`brain/SETUP.md`](brain/SETUP.md) (deploying the brain).
 
 ## Status
 
-| Phase | Feature | Status |
-|---|---|---|
-| 1 | Chat with FRIDAY, long-term memory, profile, voice replies, weather/time tools, secure API key | ✅ Built |
-| 2 | Read incoming WhatsApp/SMS notifications, summarise, suggest replies in your style, approve → send | ✅ Built (needs the development build) |
-| 3 | Announce incoming calls by voice, call log Q&A | ⏳ |
-| 4 | Hands-free "Hey FRIDAY" wake word | ⏳ |
-| 5 | Proactive: morning briefing, reminders, urgent-message alerts | ⏳ |
+| Area | Status |
+|---|---|
+| Chat, memory, profile, voice, messages inbox, calls, wake (phase 1–2 + background voice) | ✅ built; device-testing pending |
+| Brain: memory, routine, specialists, reflection, health checks (Phase A) + phone wiring (Phase B) | ✅ verified on laptop |
+| Trainable colleague: rules, playbook, feedback, questions, interview, Mind screen (Phase F) | 📝 written, not yet compiled/tested |
+| Own ML: importance, timing, people, router, mood; reply-style model (Phase G) | 📝 written, not yet compiled/tested |
+| Autonomy, task engine, daily plan, evening review | 📝 written, not yet compiled/tested |
+| On-device wake word, own fine-tuned language model | ⏳ |
 
 ## Phase 2 — Messages
 

@@ -3,7 +3,7 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { textOf } from './gemini';
 import { generateAiContent, type AiCredentials } from './provider';
-import { findPerson, getMemories } from '../lib/db';
+import { findPerson, getRecentMemories } from '../lib/db';
 import {
   appName,
   getRecentEditedReplies,
@@ -28,7 +28,7 @@ export async function draftReply(opts: {
   const creds: AiCredentials = opts.creds ?? { geminiKey: opts.apiKey };
   const lastIncoming = c.messages[c.messages.length - 1]?.text ?? '';
   const [memories, recentExamples, edits, person, profile, similar] = await Promise.all([
-    getMemories(db),
+    getRecentMemories(db, 40),
     getStyleExamples(db, c.conversation),
     getRecentEditedReplies(db, 4),
     findPerson(db, c.conversation),

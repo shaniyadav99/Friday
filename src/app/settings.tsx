@@ -35,6 +35,8 @@ import {
   saveModel,
   saveOnboardingDone,
   saveSpeakReplies,
+  saveLanguage,
+  saveShareMessageText,
 } from '../lib/settings';
 import { useApp } from '../lib/AppContext';
 import { DiagnosticsSheet } from '../components/Diagnostics';
@@ -70,6 +72,8 @@ export default function SettingsScreen() {
   const [groqLoading, setGroqLoading] = useState(false);
 
   const [speakReplies, setSpeakReplies] = useState(true);
+  const [language, setLanguage] = useState<'hi' | 'en' | 'hinglish'>('hi');
+  const [shareText, setShareText] = useState(true);
   const [bgEnabled, setBgEnabled] = useState(true);
 
   const [perms, setPerms] = useState<PermissionStatuses>(() => getPermissionStatuses());
@@ -102,6 +106,8 @@ export default function SettingsScreen() {
         setModel(settings.model);
         setGroqModel(settings.groqModel);
         setSpeakReplies(settings.speakReplies);
+        setLanguage(settings.language);
+        setShareText(settings.shareMessageText);
         setBgEnabled(settings.backgroundEnabled);
         setHasKey(Boolean(key));
         setHasGroqKey(Boolean(gKey));
@@ -372,6 +378,18 @@ export default function SettingsScreen() {
   const chooseGroqModel = async (id: string) => {
     setGroqModel(id);
     await saveGroqModel(db, id);
+    await reload();
+  };
+
+  const chooseLanguage = async (lang: 'hi' | 'en' | 'hinglish') => {
+    setLanguage(lang);
+    await saveLanguage(db, lang);
+    await reload();
+  };
+
+  const toggleShareText = async (on: boolean) => {
+    setShareText(on);
+    await saveShareMessageText(db, on);
     await reload();
   };
 
@@ -674,6 +692,31 @@ export default function SettingsScreen() {
             {syncStatus && <Text style={s.ok}>{syncStatus}</Text>}
           </>
         )}
+
+        <Text style={[s.h2, s.section]}>Language & privacy</Text>
+        <View style={[s.row, { flexWrap: 'wrap' }]}>
+          <Text style={s.text}>Quick phrases in</Text>
+          <View style={{ flexDirection: 'row' }}>
+            {(['hi', 'hinglish', 'en'] as const).map((l) => (
+              <Pressable
+                key={l}
+                onPress={() => chooseLanguage(l)}
+                accessibilityRole="radio"
+                accessibilityState={{ selected: language === l }}
+                style={{ paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999, marginLeft: 6, backgroundColor: language === l ? t.accent : t.surfaceAlt }}
+              >
+                <Text style={{ color: language === l ? '#fff' : t.text }}>{l === 'hi' ? 'हिंदी' : l === 'hinglish' ? 'Hinglish' : 'English'}</Text>
+              </Pressable>
+            ))}
+          </View>
+        </View>
+        <View style={s.row}>
+          <Text style={[s.text, { flex: 1 }]}>Send message text to AI & brain (off = only who/which app/when)</Text>
+          <Switch value={shareText} onValueChange={toggleShareText} />
+        </View>
+        <Text style={s.muted}>
+          With it off, FRIDAY still learns who matters and when, but never sends what people wrote to any AI. Drafting a reply you ask for still reads that chat.
+        </Text>
 
         <Text style={[s.h2, s.section]}>Voice & Live Announcements</Text>
         <View style={s.row}>

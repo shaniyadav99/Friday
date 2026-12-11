@@ -105,15 +105,15 @@ working it feels like a chat app. They want a colleague they can train, who then
 
 - [x] F0a. **Diagnostics** (Settings → 🩺 Diagnostics, `src/components/Diagnostics.tsx`): native build, onboarding, brain reachable + latency, token errors, last sync result (`brain_last_sync`), offline queue, background service, battery optimisation, every permission, Health Connect — each with a Fix button and "Share report". *(written)*
 - [ ] F0. Make the installed app work on device. Open Diagnostics first and use its report; plus `adb logcat`.
-- [ ] F6b. 👍/👎/Correct on assistant replies in the Chat/HUD screen (`chatWithBrain` now returns `messageId`; use `sendFeedback({target_type: 'chat', target_id})`).
+- [x] F6b. *(written: `chat.tsx` FeedbackRow on brain replies via `messageId`)* 👍/👎/Correct on assistant replies in the Chat/HUD screen (`chatWithBrain` now returns `messageId`; use `sendFeedback({target_type: 'chat', target_id})`).
 - [x] F3e. Onboarding **interview** (`brain/src/interview.ts`, `GET/POST /interview`, `src/components/Interview.tsx`, Mind card): 8 topics, ≤2 follow-ups each, pause/skip/resume, saves facts / goals / people (never-miss → rule) / playbook / explicit rules, writes the first profile summary. Text or keyboard-mic; questions spoken if voice replies are on. Tests: `brain/test/interview.test.ts`. *(written)*
 - [x] F4. *(written)* Autonomy policy (`brain/src/autonomy.ts`, `GET/PUT /autonomy`, `get_autonomy` / `set_autonomy` tools with read-back): internal classes do/ask_first/never, outward max ask_first, payments never; enforced in `request_phone_action` and the task engine; every autonomous action logged.
 - [x] F5. *(written)* Task engine (`brain/src/tasks.ts`, `GET/POST /tasks`, `/tasks/:id/approve|cancel`, `start_task` tool): one step per alarm; research (plan → search+read per query → synthesize → note, = D3), quiz_prep, plan_day, draft_replies, weekly_report, custom. Mind: Working on / Needs you approvals / Done for you with reader (quiz with hints + reveal, drafts with confirm-then-send).
 - [x] F7. *(written)* Evening review self-scheduled daily at a learned evening hour (else 21:30): marks plan items, logs mood, adds tomorrow's items.
 - [x] F8. *(written)* Daily plan (`brain/src/plan.ts`, `GET/POST /plan`, `/plan/:id/done|skip|todo`, plan tools): built on first unlock from goals, reviews, loops, reminders, sleep, mood; rule-based fallback without AI; unfinished items carry over; Mind "Today" checklist with focus, add, re-plan, 7-day completion.
-- [ ] F3d. Skills (taught multi-step procedures).
+- [x] F3d. *(written: `skills` table, `learn_skill` (draft → confirm) / `list_skills` / `run_skill` → background task)* Skills (taught multi-step procedures).
 - [ ] F9. Colleague voice tuning from real conversations.
-- [ ] F10. Training evals in `brain/evals/` (teach rule → trigger → assert; correction → assert playbook/fact) + trend metrics.
+- [x] F10. *(written: `brain/evals/training.json` — rules, playbook, loops, skills, research task, plan, mood, autonomy, no-false-“sent”; trend metrics already in `/mind` learned stats + weekly model report)* Training evals in `brain/evals/` (teach rule → trigger → assert; correction → assert playbook/fact) + trend metrics.
 
 C1 (confirm before sending) and C2 (on-device wake word) still matter — do them alongside F4.
 
@@ -160,14 +160,14 @@ Code: `brain/src/ml/` (plain TypeScript, no libraries, weights stored in the Dur
 - [x] C1. *(written)* Local tools `send_whatsapp_message` / `send_reply` now only queue confirm cards unless `ctx.confirmed` (set only by `deviceActions.ts` after the user taps Confirm); prompt + spoken confirmations updated; cards created by headless wake are parked (`src/lib/pendingCards.ts`) and restored when the app opens; Mind shows "N messages ready — nothing is sent until you confirm". Old note: **Auto-send:** `send_whatsapp_message` auto-taps Send through Accessibility and the prompt forces it ("ALWAYS call… do NOT say it is restricted"). Make it confirm-first (preview + Send button / spoken "send it?"). Same for `send_reply`.
 - [ ] C2. **Fake wake word:** `FridayForegroundService` uploads every speech burst > ~0.65 s to Groq Whisper, then regex-checks for "friday". Privacy leak + burns the 2,000/day quota + battery. Replace with an **on-device wake-word engine** (openWakeWord ONNX, Vosk keyword spotting, or Porcupine free tier); only stream to cloud after the wake word.
 - [ ] C3. **Voiceprint gate is meaningless:** `matchPct < 8` rejects almost nothing. Measure real scores and set a proper threshold, or remove the feature.
-- [ ] C4. **Hard-coded Hindi strings** in `src/ai/assistant.ts` (`instantConfirmationForTool`, `tryInstantLocalCommand`). Move to a language setting (English / Hindi / Hinglish) with string tables.
+- [x] C4. *(written: `src/lib/i18n.ts`, Settings → Language & privacy: हिंदी / Hinglish / English)* **Hard-coded Hindi strings** in `src/ai/assistant.ts` (`instantConfirmationForTool`, `tryInstantLocalCommand`). Move to a language setting (English / Hindi / Hinglish) with string tables.
 - [ ] C5. **24 tools on an 8B model** in one prompt (`src/ai/tools.ts`, default `llama-3.1-8b-instant`). After B3, the phone only keeps device-action tools; reasoning lives in the brain.
-- [ ] C6. **Unbounded memory in prompt:** `getMemories` loads every memory into every request. Resolved by B9 (brain retrieval); until then add a limit.
-- [ ] C7. **Privacy:** other people's messages, call logs and screen text go to free LLM tiers that may train on data. Add a setting: "send message contents to AI" on/off; summarise locally where possible; keep the Settings privacy note accurate.
+- [x] C6. *(written: `getRecentMemories` — newest 60 in chat, 40 in drafts)* **Unbounded memory in prompt:** `getMemories` loads every memory into every request. Resolved by B9 (brain retrieval); until then add a limit.
+- [x] C7. *(written: Settings switch "Send message text to AI & brain"; off strips text from sync events, reply_sent and the local prompt)* **Privacy:** other people's messages, call logs and screen text go to free LLM tiers that may train on data. Add a setting: "send message contents to AI" on/off; summarise locally where possible; keep the Settings privacy note accurate.
 - [ ] C8. **Permissions surface:** `QUERY_ALL_PACKAGES`, `SYSTEM_ALERT_WINDOW`, Accessibility, call log — fine for sideloading, but document why each is needed and make each feature optional/off by default.
-- [ ] C9. **Code health:** split `PhoneHelper.kt` (813 lines) by concern (contacts, calls, WhatsApp, audio); `src/app/settings.tsx` (616) and `src/app/index.tsx` (568) into components.
+- [ ] C9. *(deliberately not done blind — refactor only once FV passes, with the app running)* **Code health:** split `PhoneHelper.kt` (813 lines) by concern (contacts, calls, WhatsApp, audio); `src/app/settings.tsx` (616) and `src/app/index.tsx` (568) into components.
 - [ ] C10. **Phase 2 was never device-tested.** Run the device test checklist in CLAUDE.md "Next steps" and fix what breaks.
-- [ ] C11. **Docs out of date:** CLAUDE.md says Gemini-only / schema v2 (actual: Groq + Gemini, schema v4); README phase table. Update both.
+- [x] C11. *(written: CLAUDE.md + README rewritten for the current architecture)* **Docs out of date:** CLAUDE.md says Gemini-only / schema v2 (actual: Groq + Gemini, schema v4); README phase table. Update both.
 - [ ] C12. Smaller commits from now on (one feature per commit).
 
 ---

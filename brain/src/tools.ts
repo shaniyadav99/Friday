@@ -534,6 +534,60 @@ export const TOOLS: Record<string, Tool> = {
     run: (_a, { store, now, tz }) => predictMood(store, now, tz),
   },
 
+  /* ------------------------------ skills (taught procedures) ------------------------------ */
+  learn_skill: {
+    schema: fn(
+      'learn_skill',
+      'Learn a multi-step procedure the user teaches ("my morning routine is …", "when I say focus mode, do X then Y"). ' +
+        'Draft first (confirmed=false), read the steps back, save with confirmed=true after they agree. Can then be run by name or by a rule.',
+      {
+        name: str('Short name, e.g. "morning routine"'),
+        steps: { type: 'array', items: { type: 'string' }, description: 'Ordered steps, each a concrete instruction to yourself.' },
+        confirmed: { type: 'boolean' },
+      },
+      ['name', 'steps'],
+    ),
+    run: (a, { store, now }) => {
+      const steps = (Array.isArray(a.steps) ? a.steps : []).map(String).filter(Boolean).slice(0, 12);
+      const name = String(a.name ?? '').trim();
+      if (!name || !steps.length) return { ok: false, error: 'name and steps required' };
+      if (!a.confirmed) return { draft: true, readBack: `${name}: ${steps.map((x, i) => `${i + 1}) ${x}`).join(' ')}` };
+      store.run(
+        'INSERT INTO skills (name, steps, created_at) VALUES (?, ?, ?) ON CONFLICT(name) DO UPDATE SET steps = excluded.steps',
+        name,
+        JSON.stringify(steps),
+        now,
+      );
+      return { ok: true, saved: name };
+    },
+  },
+  list_skills: {
+    schema: fn('list_skills', 'Procedures the user has taught you.', {}),
+    run: (_a, { store }) =>
+      store.all<{ name: string; steps: string; runs: number }>('SELECT name, steps, runs FROM skills ORDER BY name').map((s) => ({ ...s, steps: JSON.parse(s.steps) })),
+  },
+  run_skill: {
+    schema: fn('run_skill', 'Run a taught procedure by name (in the background, results reported back).', { name: str('Skill name') }, ['name']),
+    run: (a, { store, now, schedule }) => {
+      const sk = store.first<{ name: string; steps: string }>('SELECT name, steps FROM skills WHERE name = ? COLLATE NOCASE', String(a.name ?? ''));
+      if (!sk) return { ok: false, error: `No skill called "${a.name}". Use list_skills.` };
+      const steps = JSON.parse(sk.steps) as string[];
+      store.run('UPDATE skills SET runs = runs + 1, last_run_at = ? WHERE name = ?', now, sk.name);
+      return createTask(
+        store,
+        { schedule },
+        {
+          kind: 'custom',
+          title: `Routine: ${sk.name}`,
+          input: { instruction: `Do the user's routine "${sk.name}" step by step:\n${steps.map((x, i) => `${i + 1}. ${x}`).join('\n')}\nThen report what you did and found in a few lines.` },
+          origin: 'user',
+          reason: 'you asked me to run it',
+        },
+        now,
+      );
+    },
+  },
+
   /* ------------------------------ phone device actions ------------------------------ */
   request_phone_action: {
     schema: fn(

@@ -7,11 +7,12 @@ import { textOf, type Content, type Part } from './gemini';
 import { transcribeAudioWithGroq } from './groq';
 import { generateAiContent, type AiCredentials } from './provider';
 import { runTool, toolDeclarations, type PendingReplyAction } from './tools';
-import { addMessage, getMemories, getPeople, getRecentMessages } from '../lib/db';
+import { addMessage, getPeople, getRecentMemories, getRecentMessages } from '../lib/db';
 import { BrainError, chatWithBrain, type BrainDeviceAction } from '../lib/brain';
 import { appName, getRecentEditedReplies } from '../lib/messages';
 import { getPhoneSnapshot } from '../lib/phone';
 import { getBrainConfig, type AppSettings } from '../lib/settings';
+import { say, type Lang } from '../lib/i18n';
 
 const MAX_TOOL_ROUNDS = 4;
 const HISTORY_LIMIT = 24;
@@ -22,26 +23,26 @@ function instantConfirmationForTool(
   name: string,
   res: Record<string, unknown>,
   userName: string,
+  lang: Lang,
 ): string | null {
   const boss = userName || 'Boss';
   if (name === 'dial_contact' && res.called) {
     const who = String(res.name || res.phone || 'them');
-    if (res.mode === 'whatsapp_video') return `${boss}, ${who} को WhatsApp वीडियो कॉल लगा रही हूँ।`;
-    if (res.mode === 'whatsapp_voice') return `${boss}, ${who} को WhatsApp कॉल लगा रही हूँ।`;
-    return `${boss}, ${who} को कॉल लगा रही हूँ।`;
+    if (res.mode === 'whatsapp_video') return say(lang, 'callingWaVideo', { boss, who });
+    if (res.mode === 'whatsapp_voice') return say(lang, 'callingWa', { boss, who });
+    return say(lang, 'calling', { boss, who });
   }
   if (name === 'open_app' && res.opened) {
-    return `${boss}, ${String(res.app || 'App')} खोल दिया है।`;
+    return say(lang, 'opened', { boss, app: String(res.app || 'App') });
   }
   if (name === 'send_whatsapp_message' && res.ok && res.requiresUserConfirm) {
-    const who = String(res.name || 'contact');
-    return `${boss}, ${who} के लिए WhatsApp मैसेज तैयार है — भेजने के लिए Confirm दबाइए।`;
+    return say(lang, 'waReady', { boss, who: String(res.name || 'contact') });
   }
   if (name === 'send_reply' && res.requiresUserConfirm) {
-    return `${boss}, ${String(res.conversation || 'chat')} के लिए रिप्लाई तैयार है — Send दबाइए।`;
+    return say(lang, 'replyReady', { boss, who: String(res.conversation || 'chat') });
   }
   if (name === 'go_quiet') {
-    return 'ठीक है बॉस, चुप हूँ।';
+    return say(lang, 'quiet');
   }
   return null;
 }
@@ -56,13 +57,13 @@ async function tryInstantLocalCommand(
   if (!clean) return null;
   if (/^(?:keep quiet|be quiet|quiet|shut up|stop talking|chup|chup raho|chup ho jao|चुप|चुप रहो|चुप हो जाओ)[.!?।]*$/i.test(clean)) {
     await runTool('go_quiet', { minutes: 10 }, { db });
-    return { text: 'ठीक है बॉस, चुप हूँ।', toolsUsed: ['go_quiet'], pendingReplies: [] };
+    return { text: say(settings.language, 'quiet'), toolsUsed: ['go_quiet'], pendingReplies: [] };
   }
   if (/^(?:what(?:'s| is) the time|time kya hua|kitne baje hain|current time|abhi kya time hai)[?!.।]*$/i.test(clean)) {
     const res = await runTool('get_current_time', {}, { db });
     const nowStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     return {
-      text: `${settings.profile.userName.trim() || 'बॉस'}, अभी ${nowStr} बजे हैं।`,
+      text: say(settings.language, 'time', { boss: settings.profile.userName.trim() || 'Boss', time: nowStr }),
       toolsUsed: res ? ['get_current_time'] : [],
       pendingReplies: [],
     };
@@ -78,7 +79,7 @@ export async function buildSystemPrompt(
   const compact = opts?.compact ?? false;
   const { profile } = settings;
   const [memories, people, edits, snapshot] = await Promise.all([
-    getMemories(db),
+    getRecentMemories(db, 60),
     getPeople(db),
     getRecentEditedReplies(db, compact ? 3 : 5),
     getPhoneSnapshot(db),
@@ -87,7 +88,8 @@ export async function buildSystemPrompt(
 
   const openMsgLines = snapshot.openConversations.slice(0, compact ? 3 : 6).map((c) => {
     const last = c.messages[c.messages.length - 1];
-    return `- ${c.conversation} (${appName(c.app)}, ${c.messages.length} msg): "${last?.text ?? ''}"`;
+    // Privacy (C7): only include what people wrote if the user allows it.
+    return `- ${c.conversation} (${appName(c.app)}, ${c.messages.length} msg)${settings.shareMessageText ? `: "${last?.text ?? ''}"` : ''}`;
   });
   const callLines = snapshot.recentCalls.slice(0, compact ? 3 : 5).map(
     (c) => `- ${c.name || c.number || 'Unknown'} (${c.call_type}, ${new Date(c.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})`,
@@ -96,7 +98,7 @@ export async function buildSystemPrompt(
     (r) => `- [#${r.id}] ${r.title} (due ${new Date(r.due_at).toLocaleString()})`,
   );
   const appActivityLines = snapshot.recentPhoneEvents.slice(0, compact ? 3 : 6).map(
-    (e) => `- [${e.app}] ${e.title}${e.text ? `: ${e.text.slice(0, 90)}` : ''}`,
+    (e) => `- [${e.app}] ${e.title}${e.text && settings.shareMessageText ? `: ${e.text.slice(0, 90)}` : ''}`,
   );
 
   return [
@@ -169,6 +171,8 @@ export type AskResult = {
   toolsUsed: string[];
   pendingReplies: PendingReplyAction[];
   actions?: BrainDeviceAction[];
+  /** Brain message id for 👍/👎/Correct (only when the brain answered). */
+  messageId?: number;
   ignored?: boolean;
   askTask?: boolean;
 };
@@ -214,7 +218,7 @@ async function runToolLoop(opts: {
       }
       if (text.trim() === '[ASK_TASK]') {
         const name = settings.profile.userName.trim() || 'Boss';
-        const prompt = `${name}, what do you want me to do?`;
+        const prompt = say(settings.language, 'askTask', { boss: name });
         if (persistToDb) {
           await addMessage(db, 'model', { role: 'model', parts: [{ text: prompt }] }, prompt);
         }
@@ -252,7 +256,7 @@ async function runToolLoop(opts: {
     if (calls.length === 1) {
       const onlyCall = calls[0].functionCall!;
       const onlyResult = responses[0].functionResponse?.response ?? {};
-      const shortcut = instantConfirmationForTool(onlyCall.name, onlyResult, settings.profile.userName.trim() || 'बॉस');
+      const shortcut = instantConfirmationForTool(onlyCall.name, onlyResult, settings.profile.userName.trim() || 'बॉस', settings.language);
       if (shortcut) {
         if (persistToDb) {
           const toolTurn: Content = { role: 'user', parts: responses };
@@ -309,6 +313,7 @@ export async function askFriday(opts: {
           toolsUsed: brainRes.toolsUsed,
           pendingReplies: [],
           actions: brainRes.actions,
+          messageId: brainRes.messageId,
         };
       } catch (e) {
         if (e instanceof BrainError && e.status && e.status >= 400 && e.status < 500) {
@@ -400,7 +405,7 @@ export async function askFridayFromAudio(opts: {
         }
         if (isWake && BARE_WAKE_RE.test(stt.text)) {
           const boss = settings.profile.userName.trim() || 'Boss';
-          return { text: `${boss}, what do you want me to do?`, toolsUsed: [], pendingReplies: [], askTask: true };
+          return { text: say(settings.language, 'askTask', { boss }), toolsUsed: [], pendingReplies: [], askTask: true };
         }
         if (isFollowUp && BARE_WAKE_RE.test(stt.text)) {
           return { text: '', toolsUsed: [], pendingReplies: [], ignored: true };
@@ -425,6 +430,7 @@ export async function askFridayFromAudio(opts: {
               toolsUsed: brainRes.toolsUsed,
               pendingReplies: [],
               actions: brainRes.actions,
+              messageId: brainRes.messageId,
             };
           } catch (brainErr) {
             if (brainErr instanceof BrainError && brainErr.status && brainErr.status >= 400 && brainErr.status < 500) {

@@ -344,7 +344,17 @@ export class Store {
       );
       CREATE INDEX IF NOT EXISTS idx_mood_day ON mood_log (day);
 
-      ALTER TABLE ml_examples ADD COLUMN pred REAL;   -- prediction before the first label (honest eval)
+      ALTER TABLE ml_examples ADD COLUMN pred REAL;
+
+      -- taught procedures ("my morning routine is …")
+      CREATE TABLE IF NOT EXISTS skills (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        steps TEXT NOT NULL,                    -- JSON string[]
+        created_at INTEGER NOT NULL,
+        runs INTEGER NOT NULL DEFAULT 0,
+        last_run_at INTEGER NOT NULL DEFAULT 0
+      );   -- prediction before the first label (honest eval)
 
       CREATE TABLE IF NOT EXISTS llm_usage (
         day TEXT NOT NULL,

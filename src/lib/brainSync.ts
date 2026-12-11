@@ -50,7 +50,13 @@ async function getHeadlessDb(): Promise<SQLiteDatabase> {
   return headlessDbPromise;
 }
 
-async function collectSqlEventsSince(db: SQLiteDatabase, sinceMs: number): Promise<{ events: BrainEvent[]; maxTs: number }> {
+async function collectSqlEventsSince(
+  db: SQLiteDatabase,
+  sinceMs: number,
+  shareText = true,
+): Promise<{ events: BrainEvent[]; maxTs: number }> {
+  // Privacy (C7): with sharing off, only who / which app / when leaves the phone.
+  const txt = (s: string, n: number) => (shareText ? s.slice(0, n) : '');
   const [phoneEvts, msgEvts, callEvts, replies] = await Promise.all([
     db.getAllAsync<{ app: string; title: string; text: string; timestamp: number }>(
       'SELECT app, title, text, timestamp FROM phone_events WHERE timestamp > ? ORDER BY timestamp ASC LIMIT 200',
@@ -79,7 +85,7 @@ async function collectSqlEventsSince(db: SQLiteDatabase, sinceMs: number): Promi
     events.push({
       type: 'notification',
       ts: e.timestamp,
-      data: { app: e.app, title: e.title, text: e.text.slice(0, 140) },
+      data: { app: e.app, title: e.title, text: txt(e.text, 140) },
     });
   }
   for (const m of msgEvts) {
@@ -87,7 +93,7 @@ async function collectSqlEventsSince(db: SQLiteDatabase, sinceMs: number): Promi
     events.push({
       type: 'notification',
       ts: m.timestamp,
-      data: { app: appName(m.app), title: m.sender, text: m.text.slice(0, 140) },
+      data: { app: appName(m.app), title: m.sender, text: txt(m.text, 140) },
     });
   }
   for (const c of callEvts) {
@@ -106,8 +112,8 @@ async function collectSqlEventsSince(db: SQLiteDatabase, sinceMs: number): Promi
       data: {
         app: appName(r.app),
         name: r.conversation,
-        incoming: r.incoming_text.slice(0, 200),
-        reply: r.reply_text.slice(0, 400),
+        incoming: txt(r.incoming_text, 200),
+        reply: txt(r.reply_text, 400),
         edited: r.was_edited === 1,
       },
     });
@@ -140,7 +146,7 @@ export async function syncBrainNow(
     const sinceMs = lastStr ? Math.max(Number(lastStr) || defaultSince, Date.now() - 7 * 86_400_000) : defaultSince;
 
     const [{ events: sqlEvents, maxTs }, activityEvents, appOpenEvents] = await Promise.all([
-      collectSqlEventsSince(db, sinceMs),
+      collectSqlEventsSince(db, sinceMs, settings?.shareMessageText ?? true),
       FridayNotifications?.drainActivityEvents().catch(() => []) ?? Promise.resolve([]),
       FridayNotifications?.getNewAppOpenEvents().catch(() => []) ?? Promise.resolve([]),
     ]);

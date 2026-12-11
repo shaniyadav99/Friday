@@ -21,7 +21,7 @@ interface Specialist {
 
 const COMMON = ['remember', 'recall', 'forget', 'get_routine', 'schedule_checkin', 'list_checkins', 'cancel_checkin'];
 /** Every specialist can be trained. */
-const TRAINING = ['learn_rule', 'list_rules', 'disable_rule', 'update_playbook', 'track_loop', 'close_loop', 'list_loops', 'ask_later'];
+const TRAINING = ['learn_rule', 'list_rules', 'disable_rule', 'update_playbook', 'track_loop', 'close_loop', 'list_loops', 'ask_later', 'learn_skill', 'list_skills', 'run_skill'];
 /** Working on her own: background tasks, the daily plan, and the autonomy policy. */
 const WORK = ['start_task', 'list_tasks', 'get_plan', 'update_plan_item', 'add_plan_item', 'replan_day', 'get_autonomy', 'set_autonomy', 'log_mood', 'estimate_mood'];
 
@@ -68,7 +68,7 @@ export const SPECIALISTS: Record<AgentName, Specialist> = {
 
 const KEYWORDS: [AgentName, RegExp][] = [
   // Teaching a standing rule → companion (all specialists can learn, companion handles it best).
-  ['companion', /\b(whenever|every time|from now on)\b/i],
+  ['companion', /\b(whenever|every time|from now on|teach you|my (?:morning|evening|night) routine)\b/i],
   ['researcher', /\b(research|find out|look up|investigate|latest|news|what is the best|sources?|report on)\b/i],
   ['companion', /\b(remind(?:er|ers)?|check-?ins?)\b/i],
   ['coach', /\b(goals?|habits?|plan my|motivat\w*|accountab\w*|procrastinat\w*|discipline|productiv\w*|focus|career|progress)\b/i],

@@ -107,17 +107,23 @@ export type AppSettings = {
   speakReplies: boolean;
   onboardingDone: boolean;
   backgroundEnabled: boolean;
+  /** Language for FRIDAY's quick spoken phrases (C4). */
+  language: 'hi' | 'en' | 'hinglish';
+  /** Privacy (C7): send message/notification text to AI and the brain? Off = only sender/app/time. */
+  shareMessageText: boolean;
   profile: Profile;
 };
 
 export async function loadSettings(db: SQLiteDatabase): Promise<AppSettings> {
-  const [model, groqModel, speak, onboardingDone, backgroundEnabled, profile] = await Promise.all([
+  const [model, groqModel, speak, onboardingDone, backgroundEnabled, profile, language, shareText] = await Promise.all([
     getSetting(db, 'model'),
     getSetting(db, 'groqModel'),
     getSetting(db, 'speakReplies'),
     getSetting(db, 'onboardingDone'),
     getSetting(db, 'backgroundEnabled'),
     getSetting(db, 'profile'),
+    getSetting(db, 'language'),
+    getSetting(db, 'shareMessageText'),
   ]);
   return {
     model: model ?? DEFAULT_MODEL,
@@ -125,10 +131,20 @@ export async function loadSettings(db: SQLiteDatabase): Promise<AppSettings> {
     speakReplies: speak === null ? true : speak === 'true',
     onboardingDone: onboardingDone === 'true',
     backgroundEnabled: backgroundEnabled === null ? true : backgroundEnabled === 'true',
+    language: language === 'en' || language === 'hinglish' ? language : 'hi',
+    shareMessageText: shareText === null ? true : shareText === 'true',
     profile: profile
       ? (JSON.parse(profile) as Profile)
       : { userName: 'Boss', aboutMe: '', replyStyle: '' },
   };
+}
+
+export async function saveLanguage(db: SQLiteDatabase, lang: 'hi' | 'en' | 'hinglish') {
+  await setSetting(db, 'language', lang);
+}
+
+export async function saveShareMessageText(db: SQLiteDatabase, on: boolean) {
+  await setSetting(db, 'shareMessageText', String(on));
 }
 
 export async function saveModel(db: SQLiteDatabase, model: string) {

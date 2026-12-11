@@ -18,6 +18,7 @@ import { useSQLiteContext } from 'expo-sqlite';
 import { router, useFocusEffect } from 'expo-router';
 import FridayNotifications, { type PermissionStatuses } from '../../modules/friday-notifications';
 import { askFriday, askFridayFromAudio } from '../ai/assistant';
+import { FeedbackRow } from '../components/MindCards';
 import { runProactiveBriefing } from '../ai/briefing';
 import type { PendingReplyAction } from '../ai/tools';
 import { OnboardingFlow } from '../components/OnboardingFlow';
@@ -65,6 +66,9 @@ export default function AssistantHudScreen() {
   } = useApp();
 
   const [latestReply, setLatestReply] = useState<string>('');
+  /** Brain message id of latestReply → enables 👍/👎/Correct (training). */
+  const [latestMessageId, setLatestMessageId] = useState<number | null>(null);
+  const [trainNote, setTrainNote] = useState<string | null>(null);
   const [replyError, setReplyError] = useState<string>('');
   const [replyCards, setReplyCards] = useState<ReplyCard[]>([]);
   const [actionCards, setActionCards] = useState<ActionCard[]>([]);
@@ -84,6 +88,7 @@ export default function AssistantHudScreen() {
     const lastModel = [...rows].reverse().find((r) => r.role === 'model' && r.display_text);
     if (lastModel?.display_text) {
       setLatestReply(lastModel.display_text);
+      setLatestMessageId(null);
     }
   }, [db]);
 
@@ -200,6 +205,8 @@ export default function AssistantHudScreen() {
         });
         if (!res.ignored && res.text) {
           setLatestReply(res.text);
+      setLatestMessageId(res.messageId ?? null);
+      setTrainNote(null);
         }
         await refreshPhoneState();
         if (res.pendingReplies.length > 0) {
@@ -267,6 +274,8 @@ export default function AssistantHudScreen() {
     try {
       const res = await askFriday({ db, creds, settings, userText: text, signal: controller.signal });
       setLatestReply(res.text);
+      setLatestMessageId(res.messageId ?? null);
+      setTrainNote(null);
       await refreshPhoneState();
       if (res.pendingReplies.length > 0) {
         setReplyCards((prev) => [
@@ -456,6 +465,10 @@ export default function AssistantHudScreen() {
           ) : latestReply ? (
             <Pressable onLongPress={() => speak(latestReply)} style={s.responseCard}>
               <Text style={s.responseText}>{latestReply}</Text>
+              {latestMessageId ? (
+                <FeedbackRow t={t} target="chat" id={latestMessageId} onDone={(applied) => setTrainNote(applied)} />
+              ) : null}
+              {trainNote ? <Text style={s.thinkingText}>{trainNote}</Text> : null}
             </Pressable>
           ) : (
             <View style={s.chips}>
