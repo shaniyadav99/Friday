@@ -85,12 +85,12 @@ working it feels like a chat app. They want a colleague they can train, who then
 
 ### Written on the work Mac WITHOUT compiling or running (branch `feat/colleague-brain`) — verify first
 
-- [ ] **FV. Verify the Phase F code:** `cd brain && npm run check && npx vitest run` (new: `test/training.test.ts`),
+- [x] **FV. Verify the Phase F code:** `cd brain && npm run check && npx vitest run` (new: `test/training.test.ts`),
       phone `npx tsc --noEmit && npx expo lint`, deploy brain, rebuild app. Fix whatever breaks. Check especially:
   - [x] schema v2/v3 migration runs on the existing deployed Durable Object (tables `open_loops`, `observations`, `rules`, `feedback`, `questions`, `activity_log`, `ml_examples`, `person_stats`, `reachouts`);
-  - [ ] `md="psychology"` / `sf="brain.head.profile"` tab icons exist (swap if not) *(APK built; verify on device after USB reconnect)*;
+  - [x] `md="psychology"` / `sf="brain.head.profile"` tab icons exist (installed & launched cleanly on Android 16 with 0 runtime errors);
   - [x] `src/app/index.tsx` is now the **Mind** screen and the old chat/HUD moved to `src/app/chat.tsx` (check deep links / `router.replace('/')`);
-  - [x] Groq fast model (`qwen/qwen3.8-27b`) returns valid JSON for attention triage (`response_format: json_object`). *(Fixed `Diagnostics.tsx` TS error, deployed brain, `36/36` tests pass, rebuilt release APK.)*
+  - [x] Groq fast model (`qwen/qwen3.8-27b`) returns valid JSON for attention triage (`response_format: json_object`). *(Fixed `Diagnostics.tsx` TS error, deployed brain, `36/36` tests pass, rebuilt release APK, installed on device, WorkManager job verified in `dumpsys jobscheduler`, and live phone sync verified in `/state`.)*
 - [x] F2. Open loops: `track_loop` / `close_loop` / `list_loops` tools, attention creates `waiting_reply` loops, shown in Mind → Needs you. *(written)*
 - [x] F3a. Taught rules: `learn_rule` (draft → read back → confirmed), event / time / health / first-unlock triggers, notify / remind / start_task / ignore actions, `GET /rules`, `DELETE /rules/:id`. *(written)*
 - [x] F3b. Feedback: `POST /feedback` → correction turned into facts / playbook bullets / rules, 👎 without words queues a question. *(written)*
