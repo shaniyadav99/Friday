@@ -78,6 +78,24 @@ Setup steps: `brain/SETUP.md`. The brain code was written **without ever compili
 
 ---
 
+## Phase F — Trainable colleague brain  (TOP PRIORITY — do before C and D)
+
+Full spec: **`docs/COLLEAGUE_BRAIN.md`**. Shani's feedback after installing: the app doesn't work, and even
+working it feels like a chat app. They want a colleague they can train, who then understands everything about them.
+
+- [ ] F0. Make the installed app work on device + Diagnostics screen.
+- [ ] F2 + F3a–F3c. Open loops, taught rules, feedback (👍/👎/correct) on everything, editable playbook.
+- [ ] F6. Mind screen as the new home (`GET /mind`); chat becomes a tab + mic button.
+- [ ] F1. Attention loop: triage every synced event/health batch → observe / notify / start task.
+- [ ] F3e. She queues questions to learn; onboarding interview.
+- [ ] F4 + F5. Autonomy policy (internal = do, outward = ask) + task engine (she works on her own).
+- [ ] F7 + F8. Morning briefing on first unlock, evening review, weekly review, daily plan.
+- [ ] F3d, F3f, F9, F10. Skills, weekly "what I learned", colleague voice, metrics + training evals.
+
+C1 (confirm before sending) and C2 (on-device wake word) still matter — do them alongside F4.
+
+---
+
 ## Phase C — Fix mistakes found in the review of the phone app
 
 - [ ] C1. **Auto-send:** `send_whatsapp_message` auto-taps Send through Accessibility and the prompt forces it ("ALWAYS call… do NOT say it is restricted"). Make it confirm-first (preview + Send button / spoken "send it?"). Same for `send_reply`.
